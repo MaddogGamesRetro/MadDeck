@@ -1,17 +1,16 @@
 /* libretro_host.c - minimal libretro frontend for 16-bit ROMs. */
 #include "libretro_host.h"
 
-#include <dlfcn.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "cart_format.h"
 #include "cart_v1.h"
 #include "gfx.h"
 #include "libretro.h"
+#include "platform.h"
 
 /* Open-source cores first; any libretro core for the system works. */
 static const char *const SNES_CORES[] = {
@@ -215,21 +214,29 @@ static void *find_core(int kind, const char *explicit_path) {
         else fprintf(stderr, "dlopen %s: %s\n", explicit_path, dlerror());
         return h;
     }
-    const char *home = getenv("HOME");
-    char dirs[6][256];
+    char dirs[8][256];
     int nd = 0;
     const char *env = getenv("MADDECK_CORES");
     if (env) snprintf(dirs[nd++], sizeof dirs[0], "%s", env);
     snprintf(dirs[nd++], sizeof dirs[0], "cores");
+#ifdef _WIN32
+    const char *appdata = getenv("APPDATA"), *profile = getenv("USERPROFILE");
+    if (appdata) snprintf(dirs[nd++], sizeof dirs[0], "%s/RetroArch/cores", appdata);
+    if (profile) snprintf(dirs[nd++], sizeof dirs[0], "%s/AppData/Roaming/RetroArch/cores", profile);
+    snprintf(dirs[nd++], sizeof dirs[0], "C:/RetroArch-Win64/cores");
+    snprintf(dirs[nd++], sizeof dirs[0], "C:/RetroArch/cores");
+#else
+    const char *home = getenv("HOME");
     if (home) snprintf(dirs[nd++], sizeof dirs[0], "%s/.config/retroarch/cores", home);
     snprintf(dirs[nd++], sizeof dirs[0], "/usr/lib/x86_64-linux-gnu/libretro");
     snprintf(dirs[nd++], sizeof dirs[0], "/usr/lib/aarch64-linux-gnu/libretro");
     snprintf(dirs[nd++], sizeof dirs[0], "/usr/lib/libretro");
+#endif
     const char *const *names = kind == ROM_SNES ? SNES_CORES : GENESIS_CORES;
     for (int i = 0; names[i]; i++)
         for (int d = 0; d < nd; d++) {
             char path[1024];
-            snprintf(path, sizeof path, "%.250s/%.60s_libretro.so", dirs[d], names[i]);
+            snprintf(path, sizeof path, "%.250s/%.60s_libretro." LIBRETRO_EXT, dirs[d], names[i]);
             void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
             if (h) { snprintf(g_core_name, sizeof g_core_name, "%s", names[i]); return h; }
         }

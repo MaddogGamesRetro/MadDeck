@@ -97,3 +97,55 @@ bounds-check every pointer, and trap the cart if one is out of range.
   the end of the file returns fewer bytes. Any access past 32 KiB returns -1.
 * **Traps.** If a cart traps (bad memory access, unreachable, bad pointer
   passed to an import), the host stops it and shows an error screen.
+
+## 4. Identical execution on every host
+
+A `.cart` must behave the same on every host: the Linux and Windows
+simulators, the RP2040 console and anything later. All hosts run it with
+the same interpreter (wasm3 v0.5.0) under one configuration
+(`cmake/maddeck.cmake`). Every host shares the same code for everything a
+cart can observe (`host/`). These rules clarify v1; they don't change it:
+
+* **Game time.** `ticks_ms()` is frame-locked: it returns
+  `frames × 1000 / 60` since the cart started (integer division). A slow
+  frame never makes a cart skip ahead. Two hosts fed the same inputs see the
+  same times.
+* **Random numbers.** `rand32()` is the same xorshift32 generator on every
+  host (`host/sys_core.c`). The host picks the seed from its own entropy at
+  cart start, so games differ from run to run. `console_sim --seed N` and
+  `cartcheck --seed N` fix it for replays and tests.
+* **Floating point.** IEEE 754 binary32/binary64, correctly rounded, with
+  denormals, on every host. The RP2040 uses exact soft-float, not the ROM
+  routines (those flush denormals). Wasm lets a CPU pick the bit pattern of a
+  NaN result: that's the one difference a cart can observe. Integer maths is
+  still preferred, since the RP2040 has no FPU.
+* **Limits** (identical everywhere; exceeding one traps, or rejects the cart
+  at load, the same way on every host):
+
+  | Limit | Value |
+  |---|---|
+  | Linear memory | exactly 1 page (64 KiB), `memory.grow` returns -1 |
+  | Wasm value stack | 8 KiB |
+  | Nested Wasm calls | 64 (deeper traps with `[trap] stack overflow`) |
+  | Operand stack height per function | 512 |
+  | Save slot | 32 KiB, checked before the host's storage is touched |
+
+  All functions are compiled when the cart loads, so a cart that a host would
+  reject is rejected at load time, never mid-game.
+
+* **RP2040 resources: the reference budget.** On a Cortex-M0+, wasm3 can't
+  tail-call between instructions. A long straight run of Wasm code therefore
+  costs about 32 bytes of native C stack per instruction until the next
+  branch or return. Clang inlines every `static` function that's called once,
+  so a big `cart_update` builds such runs. Each cart must fit:
+
+  | Resource | Budget |
+  |---|---|
+  | Native C stack | 20 KiB (`MADDECK_NATIVE_STACK_BYTES`) |
+  | wasm3 heap, incl. the 64 KiB memory | 120 KiB (`MADDECK_CART_HEAP_BYTES`) |
+
+  `cartcheck` built for the Cortex-M0+ measures both exactly (see the
+  README). If a cart is over budget, split long functions with
+  `__attribute__((noinline))`. The console guards its stack with the MPU: a
+  cart that overflows it is stopped and the menu reports the crash. It never
+  corrupts memory. Hello Retro uses 15.8 KiB of stack and 114 KiB of heap.

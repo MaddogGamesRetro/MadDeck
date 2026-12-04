@@ -1,0 +1,8 @@
+cartcheck: 'Hello Retro' frames=900 seed=42
+ran: 900 frames
+depth:  5 Wasm calls deep (max)
+trace:  e8b11660
+video:  f035c6cb
+audio:  99dc0636
+save:   00000000 (0 bytes)
+digest: 1bcc0d55

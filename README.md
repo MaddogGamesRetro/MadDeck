@@ -302,6 +302,57 @@ Or pick one: `console_sim game.md --core /path/to/blastem_libretro.so`.
 Battery saves go to `saves/<game>.sav` as with NES games. Pads map 1:1:
 MadDeck's button bits are the RetroPad's SNES layout.
 
+## One cart, every platform: Linux, Windows, RP2040
+
+Every host runs carts on the same interpreter (wasm3 v0.5.0), with **one**
+configuration and shared host code. So a `.cart` gives bit-for-bit the same
+results everywhere: same draw calls, same pixels, same audio, same saves,
+same traps. The rules are in `docs/cart_format.md` §4.
+
+**Proof, not promise.** `cartcheck` (`tools/cartcheck/`) runs a cart headless
+with scripted input and prints a digest of everything it did. CTest compares
+that digest with `tests/conformance/` on each platform:
+
+| Platform | How it's tested | vmtest | Hello Retro |
+|---|---|:-:|:-:|
+| Linux x86-64 | `ctest --test-dir build` | `415ed233` | `1bcc0d55` |
+| Windows x86-64 | mingw-w64 cross build, run under Wine | `415ed233` | `1bcc0d55` |
+| RP2040 CPU (Cortex-M0+) | bare-metal build, run under QEMU (unaligned accesses fault, as on the M0+) | `415ed233` | `1bcc0d55` |
+
+`tests/vmtest` is a conformance cart. It covers 32/64-bit integer edge
+cases, float rounding and conversions, unaligned loads and stores,
+`memory.grow`, indirect calls, recursion, every `sys_v1` call, audio and a
+final trap. The Cortex-M0+ run also measures the RP2040 stack and heap a cart
+needs, and fails if the cart is over budget.
+
+```sh
+# Check your own cart (any platform):
+./build/tools/cartcheck/cartcheck build/carts/my_game.cart --frames 600 --input "60:0080,90:0"
+
+# RP2040 reference run (needs gcc-arm-none-eabi, libnewlib-arm-none-eabi, qemu-system-arm):
+cmake -S . -B build-m0 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-cortex-m0plus-qemu.cmake
+cmake --build build-m0 && ctest --test-dir build-m0
+tools/cartcheck/qemu-run.sh build-m0/tools/cartcheck/cartcheck build/carts/my_game.cart
+#   ... native stack used: 15780 bytes   <- must be <= 20480 to run on the console
+#   ... wasm3 heap: 113976 bytes         <- must be <= 122880
+```
+
+### Windows build
+
+Cross-compile from Debian/Ubuntu. Native MSYS2/MinGW works with the same CMake files.
+
+```sh
+sudo apt install mingw-w64 wine          # wine only to run the tests
+tools/fetch_sdl2_mingw.sh                # official SDL2 2.32.10 for mingw, SHA-256 checked
+cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw-w64.cmake
+cmake --build build-win && ctest --test-dir build-win
+```
+
+Copy `build-win/sim/console_sim.exe` and `SDL2.dll` to the Windows PC. Run
+`console_sim.exe game.cart` or `console_sim.exe carts_folder`. SNES and
+Genesis ROMs work with any libretro core `.dll` (searched in `cores\`,
+`%APPDATA%\RetroArch\cores` and `C:\RetroArch-Win64\cores`).
+
 ## Simulator controls
 
 | | Player 1 | Player 2 |
@@ -317,7 +368,7 @@ fullscreen, F12 saves a screenshot. Hold Select+Start for one second to return
 to the menu.
 
 Options: `--scale N`, `--saves DIR`, `--quantize` (preview the RP2040's
-RGB332 colours), `--mute`, `--core CORE.so`, `--autoboot`, and for CI `--headless --frames N
+RGB332 colours), `--mute`, `--core CORE.so`, `--autoboot`, `--seed N`, and for CI `--headless --frames N
 --screenshot f.bmp --wav f.wav --input "60:0008,64:0"`.
 
 On NES games, SNES **A** and **X** both act as NES A, and **B** and **Y** both
@@ -342,7 +393,9 @@ add_cart(my_game SOURCES main.c TITLE "My Game" AUTHOR "me")   # -> build/carts/
 
 Constraints: C with no libc (freestanding), 64 KiB of total memory
 (including the stack), and integer math preferred (the RP2040 has no FPU).
-See `docs/cart_format.md`.
+Keep functions moderate in size: on the RP2040, long inlined functions cost
+native stack. Check with `cartcheck` and split them with
+`__attribute__((noinline))`. See `docs/cart_format.md`.
 
 ## Status
 
@@ -352,7 +405,11 @@ See `docs/cart_format.md`.
 * ✅ SNES: Neon Shore (`neonshore.sfc`) plays in the simulator through bsnes-mercury, including saves
 * ⚠ Genesis: the code path is the same libretro frontend, but not yet tested
   (no Genesis ROM or core was available)
-* ✅ Firmware compiles and links to `maddeck.uf2`
+* ✅ Carts run bit-identically on Linux, Windows (Wine) and the RP2040's CPU
+  (QEMU). Checked by CTest on every platform.
+* ✅ Firmware compiles and links to `maddeck.uf2`. Its RAM use is measured and
+  checked at build time. A cart that crashes or hangs is caught (MPU stack
+  guard and watchdog).
 * ⚠ Firmware **not yet run on real hardware**. See the checklist and RAM
   budget in `docs/hardware.md`. The SD pins and header pin numbers need to be
   checked against the Waveshare schematic. NES speed on the RP2040 is

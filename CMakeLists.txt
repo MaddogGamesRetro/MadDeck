@@ -13,16 +13,34 @@ endif()
 include(cmake/maddeck.cmake)
 include(sdk/cart.cmake)
 
+option(MADDECK_BAREMETAL "Bare-metal cross build (cartcheck only, see cmake/toolchain-cortex-m0plus-qemu.cmake)" OFF)
+if(MADDECK_BAREMETAL)
+    set(MADDECK_BUILD_SIM OFF CACHE BOOL "" FORCE)
+endif()
 option(MADDECK_BUILD_SIM "Build the SDL2 desktop simulator" ON)
 if(MADDECK_BUILD_SIM)
     add_subdirectory(sim)
 endif()
 
 add_subdirectory(examples)
+add_subdirectory(tests/vmtest)
+add_subdirectory(tools/cartcheck)
 
 enable_testing()
 add_test(NAME pack_cart_selftest
-         COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_pack_cart.py)
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/test_pack_cart.py)
+
+# Conformance: every platform must produce the digests in tests/conformance/.
+# (Cross builds run these through CMAKE_CROSSCOMPILING_EMULATOR: QEMU or Wine.)
+foreach(cc vmtest hello_retro)
+    # (Python by path, not as a target: CTest would run a target through the emulator)
+    add_test(NAME conformance_${cc}
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/cartcheck/compare.py
+                     ${CMAKE_SOURCE_DIR}/tests/conformance/${cc}.expected
+                     --stack-budget ${MADDECK_NATIVE_STACK_BYTES} --heap-budget ${MADDECK_CART_HEAP_BYTES} --
+                     ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:cartcheck> ${MADDECK_CART_DIR}/${cc}.cart
+                     @${CMAKE_SOURCE_DIR}/tests/conformance/${cc}.args)
+endforeach()
 if(MADDECK_BUILD_SIM)
     add_test(NAME sim_hello_retro_smoke
              COMMAND console_sim ${MADDECK_CART_DIR}/hello_retro.cart --headless --frames 600

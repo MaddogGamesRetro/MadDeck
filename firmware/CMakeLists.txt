@@ -30,7 +30,6 @@ add_subdirectory(${MADDECK_ROOT}/third_party/fatfs_sd/src fatfs_sd)
 maddeck_add_wasm3(wasm3_fw)
 target_link_libraries(wasm3_fw PRIVATE pico_stdlib)
 # Cortex-M0+: small code pages, no float speed tricks needed.
-target_compile_definitions(wasm3_fw PUBLIC d_m3CodePageAlignSize=1024 d_m3MaxFunctionStackHeight=2000)
 
 # ---- built-in demo cart (compiled to wasm with the host clang) -------------
 add_cart(hello_retro_builtin
@@ -59,8 +58,8 @@ target_include_directories(maddeck PRIVATE
 
 target_compile_definitions(maddeck PRIVATE
     CONSOLE_FB_BPP=8
+    PICO_STACK_SIZE=0x400  # only boot code uses the SDK stack; main_loop has its own (main.c)
     NES_IN_RAM=1          # NES renderer + bus in SRAM (~7 KB), CPU stays in XIP flash
-    VM_WASM_STACK_BYTES=8192
     MADDECK_BUILTIN_CART="${BUILTIN_CART}"
     PICO_STDIO_USB=0
     PICO_MALLOC_PANIC=0   # let wasm3 report out-of-memory instead of halting
@@ -88,4 +87,19 @@ target_link_libraries(maddeck
 pico_enable_stdio_uart(maddeck 1)
 pico_enable_stdio_usb(maddeck 0)
 pico_set_program_name(maddeck "MadDeck")
+# IEEE-exact soft-float (libgcc) instead of the RP2040 ROM float routines,
+# which flush denormals to zero: a cart's float maths must give the same bits
+# here as on a PC. Carts should prefer integer maths anyway (no FPU).
+pico_set_float_implementation(maddeck compiler)
+pico_set_double_implementation(maddeck compiler)
+pico_add_linker_script_override_path(maddeck ${CMAKE_CURRENT_LIST_DIR}/linker)   # ...and run it from flash
+
 pico_add_extra_outputs(maddeck)
+
+# Carts are checked against MADDECK_CART_HEAP_BYTES by cartcheck; make sure
+# this firmware really leaves that much heap.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(TARGET maddeck POST_BUILD
+    COMMAND Python3::Interpreter ${MADDECK_ROOT}/tools/check_fw_ram.py ${CMAKE_NM}
+            $<TARGET_FILE:maddeck> ${MADDECK_CART_HEAP_BYTES} ${MADDECK_FIRMWARE_HEAP_RESERVE}
+    VERBATIM)

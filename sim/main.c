@@ -20,6 +20,8 @@
 #include "gfx.h"
 #include "menu.h"
 #include "libretro_host.h"
+#include "platform.h"
+#include "sys_core.h"
 #include "nes_runner.h"
 #include "vm_wasm.h"
 
@@ -34,6 +36,8 @@ static struct {
     const char *wav;
     const char *core;
     int autoboot;
+    int seed_set;
+    uint32_t seed;
     int scale, headless, frames, quantize, mute;
     input_event_t script[256];
     int script_len;
@@ -51,6 +55,7 @@ static void usage(void) {
          "  --wav F.wav        record the audio output to a WAV file\n"
          "  --core CORE.so     libretro core for SNES/Genesis ROMs (default: search)\n"
          "  --autoboot         like the console: start the last/first game after 3 s\n"
+         "  --seed N           fixed rand32 seed (replays give identical results)\n"
          "  --input LIST       scripted pads: frame:p1hex[:p2hex],...  e.g. 60:0008,62:0\n"
          "\n"
          "keys  P1: arrows  Z=B X=A A=Y S=X Q=L W=R  Enter=Start RShift=Select\n"
@@ -74,6 +79,7 @@ static int parse_args(int argc, char **argv) {
         else if (!strcmp(a, "--wav")) opt.wav = NEXT();
         else if (!strcmp(a, "--core")) opt.core = NEXT();
         else if (!strcmp(a, "--autoboot")) opt.autoboot = 1;
+        else if (!strcmp(a, "--seed")) { opt.seed = (uint32_t)strtoul(NEXT(), NULL, 0); opt.seed_set = 1; }
         else if (!strcmp(a, "--input")) {
             char *list = strdup(NEXT()), *save = NULL;
             for (char *tok = strtok_r(list, ",", &save); tok && opt.script_len < 256;
@@ -97,8 +103,6 @@ static int parse_args(int argc, char **argv) {
 
 static uint16_t        g_fb[SCREEN_WIDTH * SCREEN_HEIGHT];
 static uint16_t        g_pads[MAX_PLAYERS];
-static uint32_t        g_cart_start_ms;
-static uint32_t        g_rng = 0x9E3779B9u;
 static char            g_save_path[512];
 static cart_audio_cb_t g_audio_cb;
 
@@ -118,10 +122,9 @@ static void     n_blit(const uint16_t *p, int16_t x, int16_t y, int16_t w, int16
 static void     n_flip(void) { /* presentation happens after cart_update returns */ }
 static uint16_t n_pad(uint8_t i) { return i < MAX_PLAYERS ? g_pads[i] : 0; }
 static void     n_set_audio_cb(cart_audio_cb_t cb) { g_audio_cb = cb; }
-static uint32_t n_ticks(void) { return SDL_GetTicks() - g_cart_start_ms; }
-static uint32_t n_rand(void) {
-    uint32_t x = g_rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return g_rng = x;
-}
+/* ticks_ms and rand32 come from host/sys_core.c, identical on every host */
+static uint32_t n_ticks(void) { return sys_core_ticks_ms(); }
+static uint32_t n_rand(void) { return sys_core_rand32(); }
 
 static int32_t n_save_read(uint32_t off, void *dst, uint32_t len) {
     if ((uint64_t)off + len > MAX_SAVE_BYTES) return -1;
@@ -323,8 +326,7 @@ static const char *cart_start(const char *path) {
     cart_field_str(g_cart_title, sizeof g_cart_title, h->title, sizeof h->title);
 
     g_audio_cb = NULL;
-    g_cart_start_ms = SDL_GetTicks();
-    g_rng = (uint32_t)time(NULL) * 2654435761u | 1u;
+    sys_core_start(opt.seed_set ? opt.seed : (uint32_t)time(NULL) ^ (uint32_t)SDL_GetPerformanceCounter());
     if ((why = vm_load(g_cart_data + h->code_offset, h->code_size, &g_native))) return why;
     if ((why = vm_init())) return why;
     return NULL;
@@ -517,6 +519,7 @@ int main(int argc, char **argv) {
             } else {
                 if ((error = vm_update())) { mode = MODE_ERROR; cart_stop(); break; }
                 vm_flip_requested();
+                sys_core_frame_done();
                 audio_tick();
                 if ((error = vm_last_error())) { mode = MODE_ERROR; cart_stop(); break; }
             }

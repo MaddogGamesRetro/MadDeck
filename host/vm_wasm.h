@@ -19,6 +19,11 @@ const char *vm_update(void);  /* runs one cart_update() */
 const char *vm_last_error(void); /* sticky trap from the audio path, or NULL */
 int         vm_flip_requested(void); /* did the cart call flip() this tick? (clears) */
 void        vm_unload(void);
+/* Conformance tracing: when crc is non-NULL, every sys_v1 call the cart makes
+ * (arguments, results, pixel/save/audio data) is folded into *crc (CRC32). */
+void        vm_set_trace(uint32_t *crc);
+/* Deepest Wasm call nesting since vm_load (limit: d_m3MaxCallDepth). */
+uint32_t    vm_max_call_depth(void);
 
 #ifdef __cplusplus
 }

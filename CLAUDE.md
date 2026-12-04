@@ -4,6 +4,8 @@
 - **100% open source, no lock-in:** no proprietary SDKs, accounts, DRM or encrypted binaries. Everything builds on Debian/Ubuntu with stock packages.
 - **The v1 ABI is frozen.** `spec/cart_v1.h` and `docs/cart_format.md` must never change in a way that breaks an existing `.cart`. Additions go in a future `cart_v2.h` / `api_version=2`; hosts keep running v1 forever.
 - **Carts never touch hardware.** Carts are WebAssembly **MVP** modules (`-mcpu=mvp`) with exactly 1 page (64 KiB) of memory. They import only `sys_v1.*` and export `cart_v1_*`. `sdk/cart_rt.c` adapts the C struct API to those imports.
+- **Identical execution everywhere.** One wasm3 config for every host (`cmake/maddeck.cmake`: limits and a build-time call-depth patch). Game time and RNG come from `host/sys_core.c`. Save bounds are checked in `host/vm_wasm.c`. `tools/cartcheck` digests must match `tests/conformance/` on Linux, Windows (Wine) and Cortex-M0+ (QEMU). Never regenerate the golden files (`MADDECK_UPDATE_CONFORMANCE=1`) to make a platform pass.
+- **RP2040 budgets:** 20 KB native stack and 120 KB cart heap, measured by cartcheck on the M0+ build and enforced by tests and `tools/check_fw_ram.py`. wasm3 can't tail-call on the M0+ (~32 B of stack per straight-line Wasm instruction).
 - **Shared host core.** `host/` (cart validation, rasterizer, menu, wasm3 bridge, audio ring) is plain C99 with no platform dependencies. It is used by both `sim/` and `firmware/`. Platform code only implements a native `sys_v1_api_t`.
 
 ## Layout
@@ -23,6 +25,7 @@ cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 ./build/sim/console_sim build/carts/hello_retro.cart
 cmake -S firmware -B build-fw -G Ninja && cmake --build build-fw   # -> build-fw/maddeck.uf2
 ```
+Cross builds: `cmake/toolchain-mingw-w64.cmake` (needs `tools/fetch_sdl2_mingw.sh`, runs tests in Wine) and `cmake/toolchain-cortex-m0plus-qemu.cmake` (cartcheck only, runs in QEMU via `tools/cartcheck/qemu-run.sh`; set `MADDECK_QEMU` if it isn't on PATH).
 Visual check without a display: `console_sim cart --headless --frames 300 --screenshot out.bmp`.
 
 ## Hardware (Waveshare RP2040-PiZero)

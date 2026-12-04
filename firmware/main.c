@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hardware/structs/mpu.h"
+#include "hardware/watchdog.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
 
@@ -21,6 +23,7 @@
 #include "nes_runner.h"
 #include "pads.h"
 #include "storage.h"
+#include "sys_core.h"
 #include "video.h"
 #include "vm_wasm.h"
 
@@ -31,7 +34,6 @@ extern const uint8_t maddeck_builtin_cart_end[];
 static uint32_t        ring_buf[2048];
 static audio_ring_t    ring;
 static cart_audio_cb_t audio_cb;
-static uint32_t        cart_start_ms;
 
 /* ------------------------------------------------- native sys_v1 (RP2040) */
 
@@ -43,8 +45,9 @@ static void     n_blit(const uint16_t *p, int16_t x, int16_t y, int16_t w, int16
 static void     n_flip(void) { }
 static uint16_t n_pad(uint8_t i) { return pads_get(i); }
 static void     n_set_audio_cb(cart_audio_cb_t cb) { audio_cb = cb; }
-static uint32_t n_ticks(void) { return to_ms_since_boot(get_absolute_time()) - cart_start_ms; }
-static uint32_t n_rand(void) { return get_rand_32(); }
+/* game time + RNG: host/sys_core.c, identical on every host */
+static uint32_t n_ticks(void) { return sys_core_ticks_ms(); }
+static uint32_t n_rand(void) { return sys_core_rand32(); }
 
 static const sys_v1_api_t native = {
     n_clear, n_pset, n_rect, n_blit, n_flip, n_pad, n_set_audio_cb,
@@ -53,27 +56,67 @@ static const sys_v1_api_t native = {
 
 /* ------------------------------------------------------------ carts ----- */
 
-static uint8_t *cart_ram; /* code buffer for SD carts (builtin runs from flash) */
+/* ---- RAM: the RP2040's tightest resource --------------------------------
+ * The main loop (and so every cart) runs on its own stack: wasm3 can't
+ * tail-call on a Cortex-M0+, so a cart needs several KB of native stack
+ * (tools/cartcheck measures it; the budget is MADDECK_NATIVE_STACK_BYTES).
+ * An MPU region below it makes an overflow fault instead of corrupting
+ * memory; the watchdog then reboots and the menu reports the crash. */
+#define STACK_GUARD_BYTES 1024
+static uint8_t main_stack[STACK_GUARD_BYTES + MADDECK_NATIVE_STACK_BYTES]
+    __attribute__((aligned(STACK_GUARD_BYTES)));
 
-/* RAM is the RP2040's tightest resource: log the margin over UART. wasm3
- * compiles functions lazily, so usage grows a little during the first frames. */
+static void stack_guard_init(void) {
+    mpu_hw->ctrl = 0;
+    mpu_hw->rnr = 7;
+    mpu_hw->rbar = (uint32_t)(uintptr_t)main_stack;   /* 1 KB aligned */
+    mpu_hw->rasr = (1u << 28)          /* XN */
+                 | (0u << 24)          /* AP: no access */
+                 | (9u << 1)           /* SIZE: 2^(9+1) = 1 KB */
+                 | 1u;                 /* ENABLE */
+    mpu_hw->ctrl = M0PLUS_MPU_CTRL_PRIVDEFENA_BITS | M0PLUS_MPU_CTRL_ENABLE_BITS;
+    __asm volatile("dsb\n\tisb" ::: "memory");
+}
+
+static uint32_t stack_used(void) {   /* high-water mark (stack painted at boot) */
+    const uint32_t *p = (const uint32_t *)(main_stack + STACK_GUARD_BYTES);
+    const uint32_t *top = (const uint32_t *)(main_stack + sizeof main_stack);
+    while (p < top && *p == 0xC0DEC0DEu) p++;
+    return (uint32_t)((const uint8_t *)top - (const uint8_t *)p);
+}
+
+/* Crash detection: set while a game runs; survives a watchdog reboot. */
+#define CRASH_MAGIC  0x4D444352u   /* "MDCR" */
+#define CRASH_SCRATCH 4
+#define WATCHDOG_MS  3000
+
+static void game_guard(bool on) {
+    if (on) {
+        watchdog_hw->scratch[CRASH_SCRATCH] = CRASH_MAGIC;
+        watchdog_enable(WATCHDOG_MS, true);
+    } else {
+        watchdog_disable();
+        watchdog_hw->scratch[CRASH_SCRATCH] = 0;
+    }
+}
+
 static void report_heap(const char *when) {
     extern char __StackLimit, __bss_end__;
     struct mallinfo mi = mallinfo();
     uint32_t total = (uint32_t)(&__StackLimit - &__bss_end__);
-    printf("[heap] %s: %u used / %u total (%u free)\n", when, (unsigned)mi.uordblks,
-           (unsigned)total, (unsigned)(total - mi.uordblks));
+    printf("[heap] %s: %u used / %u total (%u free); stack %u / %u\n", when, (unsigned)mi.uordblks,
+           (unsigned)total, (unsigned)(total - mi.uordblks), (unsigned)stack_used(),
+           (unsigned)MADDECK_NATIVE_STACK_BYTES);
 }
 
 static int is_nes;          /* running an NES ROM (from the flash slot) */
 
 static void cart_stop(void) {
+    game_guard(false);
     if (is_nes) nesrun_stop();
     is_nes = 0;
     vm_unload();
     audio_cb = NULL;
-    free(cart_ram);
-    cart_ram = NULL;
 }
 
 static const char *cart_start(const char *path) {
@@ -92,7 +135,7 @@ static const char *cart_start(const char *path) {
         char save_name[64];
         save_name_from_path(path, save_name, sizeof save_name);
         storage_set_save_name(save_name);
-        cart_start_ms = to_ms_since_boot(get_absolute_time());
+        game_guard(true);
         if ((err = nesrun_start(rom, size, &native))) return err;
         is_nes = 1;
         report_heap("NES ROM started");
@@ -105,13 +148,13 @@ static const char *cart_start(const char *path) {
         code = maddeck_builtin_cart + h.code_offset; /* executes straight from XIP flash */
     } else {
         menu_draw_message("LOADING", path, NULL);
-        if (!(cart_ram = storage_load_cart(path, &h, &err))) return err;
-        code = cart_ram;
+        if (!(code = storage_load_cart(path, &h, &err))) return err;   /* runs from flash */
     }
     char save_name[48];
     cart_save_name(&h, save_name, sizeof save_name);
     storage_set_save_name(save_name);
-    cart_start_ms = to_ms_since_boot(get_absolute_time());
+    sys_core_start(get_rand_32());   /* seeded from the RP2040's hardware entropy */
+    game_guard(true);
     if ((err = vm_load(code, h.code_size, &native))) return err;
     err = vm_init();
     report_heap("cart started");
@@ -143,27 +186,44 @@ static void build_menu(menu_t *m, bool sd_ok, bool autoboot) {
 
 enum { MODE_MENU, MODE_GAME, MODE_ERROR };
 
-int main(void) {
-    video_init();          /* sets clk_sys = 252 MHz first */
-    stdio_init_all();      /* UART0 debug on GP0/GP1 */
-    pads_init();
-    audio_ring_init(&ring, ring_buf, 2048);
-    audio_i2s_init(&ring);
+/* The game list lives on the heap only while the menu shows: a running cart
+ * gets that RAM back (the list is rebuilt from the card on return). */
+static menu_t *menu;
+static bool    sd_ok;
 
-    printf("MadDeck firmware, sys_v1 API %d\n", CART_API_VERSION);
+static void menu_open(bool autoboot) {
+    if (!menu) menu = malloc(sizeof *menu);
+    if (!menu) { printf("menu: out of memory\n"); return; }
+    build_menu(menu, sd_ok, autoboot);
+}
+
+static void menu_close(void) { free(menu); menu = NULL; }
+
+static void __attribute__((noreturn, noinline, used)) main_loop(void) {
     menu_draw_message("MADDECK", "MOUNTING SD CARD...", NULL);
-    bool sd_ok = storage_mount();
+    sd_ok = storage_mount();
     printf("SD %s\n", sd_ok ? "mounted" : "not found");
-    report_heap("boot");
 
-    static menu_t menu;
-    build_menu(&menu, sd_ok, true);
-    uint32_t sd_retry = 0;
-
-    static int16_t scratch[1024 * 2];
     int mode = MODE_MENU, combo = 0;
     const char *error = NULL;
     uint16_t prev = 0;
+    uint32_t sd_retry = 0;
+
+    /* Did the last game crash (stack overflow or a hang -> watchdog)? Then
+     * don't autoboot it again - say what happened instead. */
+    bool crashed = watchdog_caused_reboot() && watchdog_hw->scratch[CRASH_SCRATCH] == CRASH_MAGIC;
+    watchdog_hw->scratch[CRASH_SCRATCH] = 0;
+    if (crashed) {
+        printf("previous game crashed (stack overflow or hang)\n");
+        error = "THE GAME CRASHED (OUT OF STACK OR FROZE)";
+        mode = MODE_ERROR;
+    } else {
+        menu_open(true);
+    }
+    report_heap("boot");
+
+    /* audio scratch: 256 frames per callback chunk, off main RAM */
+    static int16_t __scratch_x("maddeck_audio") scratch[256 * 2];
 
     for (;;) {
         video_wait_vsync();
@@ -172,17 +232,20 @@ int main(void) {
 
         switch (mode) {
         case MODE_MENU: {
+            if (!menu) { menu_open(false); if (!menu) break; }
             /* hot-plug: no card yet? try again every 2 s, then autoboot it */
             if (!sd_ok && ++sd_retry >= 2 * TARGET_FPS) {
                 sd_retry = 0;
                 if ((sd_ok = storage_mount())) {
                     printf("SD inserted\n");
-                    build_menu(&menu, sd_ok, true);
+                    menu_open(true);
                 }
             }
-            int pick = menu_frame(&menu, p1);
+            int pick = menu_frame(menu, p1);
             if (pick >= 0) {
-                const char *path = menu.entries[pick].path;
+                char path[sizeof menu->entries[0].path];
+                memcpy(path, menu->entries[pick].path, sizeof path);
+                menu_close();                    /* give the cart the RAM */
                 error = cart_start(path);
                 if (!error && strcmp(path, BUILTIN_PATH)) storage_set_last_game(path);
                 mode = error ? MODE_ERROR : MODE_GAME;
@@ -192,6 +255,7 @@ int main(void) {
             break;
         }
         case MODE_GAME:
+            watchdog_update();
             if (is_nes) {
                 /* Auto frame skip: if the last frame ran long, emulate the next
                  * one without drawing so the game and its music keep 60 Hz. */
@@ -208,7 +272,8 @@ int main(void) {
                 }
             } else if ((error = vm_update()) == NULL) {
                 vm_flip_requested();
-                audio_ring_pump(&ring, audio_cb, scratch, 1024);
+                sys_core_frame_done();
+                audio_ring_pump(&ring, audio_cb, scratch, 256);
                 error = vm_last_error();
             }
             if (error) { printf("cart trap: %s\n", error); cart_stop(); mode = MODE_ERROR; break; }
@@ -216,7 +281,7 @@ int main(void) {
             if (combo >= TARGET_FPS) {
                 cart_stop();
                 if (!sd_ok) sd_ok = storage_mount(); /* card may have been inserted */
-                build_menu(&menu, sd_ok, false);
+                menu_open(false);
                 mode = MODE_MENU;
             }
             break;
@@ -224,11 +289,30 @@ int main(void) {
             menu_draw_message("CART ERROR", error, "PRESS START FOR MENU");
             if ((p1 & ~prev) & PAD_START) {
                 if (!sd_ok) sd_ok = storage_mount();
-                build_menu(&menu, sd_ok, false);
+                menu_open(false);
                 mode = MODE_MENU;
             }
             break;
         }
         prev = p1;
     }
+}
+
+int main(void) {
+    video_init();          /* sets clk_sys = 252 MHz first */
+    stdio_init_all();      /* UART0 debug on GP0/GP1 */
+    pads_init();
+    audio_ring_init(&ring, ring_buf, 2048);
+    audio_i2s_init(&ring);
+    printf("MadDeck firmware, sys_v1 API %d\n", CART_API_VERSION);
+
+    /* Paint the cart stack (for the [heap] high-water report), guard its
+     * bottom with the MPU, and move onto it for good. */
+    for (uint32_t *p = (uint32_t *)(main_stack + STACK_GUARD_BYTES);
+         p < (uint32_t *)(main_stack + sizeof main_stack); p++)
+        *p = 0xC0DEC0DEu;
+    stack_guard_init();
+    void (*loop)(void) = main_loop;
+    __asm volatile("mov sp, %0\n\tblx %1" :: "r"(main_stack + sizeof main_stack), "r"(loop));
+    __builtin_unreachable();
 }

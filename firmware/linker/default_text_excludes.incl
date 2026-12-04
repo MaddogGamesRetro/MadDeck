@@ -1,0 +1,5 @@
+/* MadDeck override (pico_add_linker_script_override_path): the SDK default
+ * runs all of libgcc/libm from RAM. With IEEE soft-float (see CMakeLists.txt)
+ * that would put ~11 KB of float routines in RAM that carts need for wasm3,
+ * so they execute from flash like the rest of the firmware. */
+*(.text*)

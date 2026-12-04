@@ -12,7 +12,7 @@
 
 #define DMA_FRAMES 256 /* 5.8 ms per half */
 
-static uint32_t dma_buf[2][DMA_FRAMES];
+static uint32_t __scratch_y("maddeck_audio") dma_buf[2][DMA_FRAMES];   /* off main RAM: wasm3 needs it */
 static int dma_chan = -1, playing;
 static audio_ring_t *g_ring;
 

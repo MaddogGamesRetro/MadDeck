@@ -67,19 +67,38 @@ shifter is needed.
 4. **Audio:** music plays on the title screen through the PCM5102A.
 5. **SD:** copy `build/carts/*.cart` to `/carts/` and reboot. If the menu says
    "NO SD CARD", the SD pins in `board_pins.h` are the first suspect.
-6. **RAM:** watch the UART for `[heap] cart started: ... free`. The RP2040 is
-   tight (see below).
+6. **RAM:** watch the UART for `[heap] cart started: ... free; stack N / 20480`.
+   The numbers should match the table below.
 
 ## RAM budget (RP2040, 264 KB)
+
+Measured, not estimated. Static RAM comes from the firmware ELF. Cart
+figures come from `cartcheck` built for the Cortex-M0+, which uses the same
+compiler, newlib and wasm3 build as the firmware. Both are enforced (see below).
 
 | Item | Size |
 |------|-----:|
 | RGB332 framebuffer 320×240 | 75 KB |
-| PicoDVI TMDS buffers | ~12 KB |
-| Audio ring + DMA + menu + stacks + FatFs | ~30 KB |
-| Cart linear memory (fixed by the spec) | 64 KB |
-| wasm3 runtime, value stack, lazily compiled code | ~50–60 KB for Hello Retro (estimated: 157 KB measured on 64-bit x86, where every slot is twice the size) |
-| SD carts only: the cart's code bytes | code_size (13 KB for Hello Retro). The built-in cart runs straight from flash. |
+| Main-loop / cart native stack (MPU-guarded, + 1 KB guard) | 20 KB |
+| Audio ring, PicoDVI, FatFs, NES tables, SDK, RAM code | ~31 KB |
+| **Heap left for the cart** | **134 KB** (`[heap]` on the UART) |
+| …the cart's budget (wasm3 runtime, 8 KB value stack, 64 KB linear memory, compiled code) | 120 KB; Hello Retro uses 114 KB |
+| …the firmware's own reserve while a cart runs | 8 KB |
+
+SD carts and NES ROMs run from a CRC-tagged slot in flash at 2 MB, copied
+from the card on first launch, so they cost no RAM for their code. The game
+list (9 KB) is on the heap only while the menu shows. The audio DMA and
+callback buffers live in the scratch RAM banks. The SDK's soft-float
+routines run from flash (`firmware/linker/`).
+
+Enforcement: `tools/check_fw_ram.py` fails the firmware build if static RAM
+grows into the cart budget. The `conformance_*` tests on the Cortex-M0+ build
+fail if a shipped cart exceeds 20 KB of stack or 120 KB of heap.
+
+**Crashes.** The cart's stack has an MPU no-access region below it, so an
+overflow faults instead of corrupting memory. A watchdog (3 s, fed every
+frame) catches that fault and any hung cart, and reboots. The menu then shows
+"THE GAME CRASHED" and doesn't autoboot that game again.
 
 **NES mode** uses no Wasm runtime. The NES core allocates about 27 KB while a ROM
 runs, and the ROM itself executes from a flash slot at offset 2 MB, written
@@ -92,5 +111,4 @@ A 16bpp framebuffer (150 KB) can't fit alongside a Wasm cart on the RP2040.
 That's why this build uses RGB332. On an RP2350 (520 KB) build, set
 `CONSOLE_FB_BPP=16` for full colour.
 
-Next steps if RAM runs out: copy SD carts into the spare 14 MB of flash
-instead of RAM, and shrink `menu_t`.
+

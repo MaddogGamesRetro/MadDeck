@@ -1,0 +1,14 @@
+cartcheck: 'VM Conformance' frames=120 seed=1
+trap: frame 119: [trap] integer divide by zero
+result[0]: bc9f3104
+result[1]: ed3cd861
+result[2]: f2a2e4ef
+result[3]: 259dd67e
+result[4]: f810f016
+result[5]: 029d1396
+depth:  11 Wasm calls deep (max)
+trace:  ac43cb24
+video:  73155303
+audio:  e9d69477
+save:   bdbd526d (32 bytes)
+digest: 415ed233

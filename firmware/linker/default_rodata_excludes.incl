@@ -1,0 +1,2 @@
+/* MadDeck override: libgcc/libm read-only data stays in flash too. */
+*(.rodata*)

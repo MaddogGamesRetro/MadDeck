@@ -10,7 +10,7 @@ bool storage_mount(void);
 int  storage_scan_carts(menu_t *m);
 /* Loads a cart's code section into a malloc'd buffer, verifying the CRC of the
  * whole file. Returns NULL and sets *err on failure. */
-uint8_t *storage_load_cart(const char *path, cart_header_t *hdr, const char **err);
+const uint8_t *storage_load_cart(const char *path, cart_header_t *hdr, const char **err);
 
 /* Copies a ROM (.nes) into the spare QSPI flash after the firmware and
  * returns a pointer to it in XIP flash: NES ROMs are bigger than the RAM.

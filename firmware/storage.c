@@ -10,6 +10,7 @@
 #include "cart_format.h"
 #include "hardware/flash.h"
 #include "pico/flash.h"
+#include "hardware/watchdog.h"
 
 static FATFS fs;
 static bool mounted;
@@ -89,36 +90,21 @@ int storage_scan_carts(menu_t *m) {
     return added;
 }
 
-uint8_t *storage_load_cart(const char *path, cart_header_t *hdr, const char **err) {
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, path, FA_READ) != FR_OK) { *err = "cannot open cart"; return NULL; }
-    uint32_t size = (uint32_t)f_size(&f);
-    if (f_read(&f, hdr, sizeof *hdr, &got) != FR_OK || got != sizeof *hdr) {
-        f_close(&f); *err = "read error"; return NULL;
+/* Carts run from the flash slot too (see storage_load_rom_to_flash): wasm3
+ * reads the code in place, so an SD cart costs no RAM beyond what the
+ * built-in cart needs. */
+const uint8_t *storage_load_cart(const char *path, cart_header_t *hdr, const char **err) {
+    uint32_t size = 0;
+    const uint8_t *file = storage_load_rom_to_flash(path, &size, err);
+    if (!file) return NULL;
+    if (size < sizeof *hdr) { *err = "not a cart (too small)"; return NULL; }
+    memcpy(hdr, file, sizeof *hdr);
+    if ((*err = cart_header_check(hdr, size))) return NULL;
+    if (cart_crc32(0, file + sizeof *hdr, size - sizeof *hdr) != hdr->crc32) {
+        *err = "CRC mismatch (corrupt cart)";
+        return NULL;
     }
-    if ((*err = cart_header_check(hdr, size))) { f_close(&f); return NULL; }
-
-    uint8_t *code = malloc(hdr->code_size);
-    if (!code) { f_close(&f); *err = "cart too large for RAM"; return NULL; }
-
-    /* Stream the rest of the file once: CRC everything, keep the code range. */
-    static uint8_t chunk[512];
-    uint32_t pos = sizeof *hdr, crc = 0;
-    const uint32_t c0 = hdr->code_offset, c1 = hdr->code_offset + hdr->code_size;
-    while (pos < size) {
-        UINT want = (size - pos) > sizeof chunk ? sizeof chunk : (UINT)(size - pos);
-        if (f_read(&f, chunk, want, &got) != FR_OK || got != want) {
-            free(code); f_close(&f); *err = "read error"; return NULL;
-        }
-        crc = cart_crc32(crc, chunk, got);
-        uint32_t lo = pos > c0 ? pos : c0, hi = (pos + got) < c1 ? (pos + got) : c1;
-        if (lo < hi) memcpy(code + (lo - c0), chunk + (lo - pos), hi - lo);
-        pos += got;
-    }
-    f_close(&f);
-    if (crc != hdr->crc32) { free(code); *err = "CRC mismatch (corrupt cart)"; return NULL; }
-    return code;
+    return file + hdr->code_offset;
 }
 
 void storage_set_save_name(const char *name) {
@@ -190,6 +176,7 @@ const uint8_t *storage_load_rom_to_flash(const char *path, uint32_t *size, const
     UINT got;
     while (pos < n) {
         if (f_read(&f, buf, FLASH_SECTOR_SIZE, &got) != FR_OK || got == 0) { *err = "read error"; goto fail; }
+        watchdog_update();
         crc = cart_crc32(crc, buf, got);
         pos += got;
     }
@@ -203,6 +190,7 @@ const uint8_t *storage_load_rom_to_flash(const char *path, uint32_t *size, const
             memset(buf, 0xFF, FLASH_SECTOR_SIZE);
             if (f_read(&f, buf, FLASH_SECTOR_SIZE, &got) != FR_OK) { *err = "read error"; goto fail; }
             if (!flash_sector(ROM_DATA_OFFSET + pos, buf)) { *err = "flash write failed"; goto fail; }
+            watchdog_update();
         }
         if (cart_crc32(0, rom, n) != crc) { *err = "flash verify failed"; goto fail; }
         memset(buf, 0xFF, FLASH_SECTOR_SIZE);
