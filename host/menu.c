@@ -17,6 +17,31 @@
 void menu_reset(menu_t *m) {
     memset(m, 0, sizeof *m);
     m->prev_pad = 0xFFFF; /* ignore buttons held while booting */
+    m->autoboot = -1;
+}
+
+void menu_sort(menu_t *m, int first) {
+    for (int i = first + 1; i < m->count; i++) {      /* insertion sort, <= 64 entries */
+        menu_entry_t e = m->entries[i];
+        int j = i - 1;
+        while (j >= first && strcmp(m->entries[j].title, e.title) > 0) {
+            m->entries[j + 1] = m->entries[j];
+            j--;
+        }
+        m->entries[j + 1] = e;
+    }
+}
+
+int menu_arm_autoboot(menu_t *m, const char *last_path, int first) {
+    int pick = -1;
+    if (last_path && last_path[0])
+        for (int i = first; i < m->count; i++)
+            if (!strcmp(m->entries[i].path, last_path)) { pick = i; break; }
+    if (pick < 0 && first < m->count) pick = first;
+    m->autoboot = pick;
+    m->countdown = pick >= 0 ? MENU_AUTOBOOT_FRAMES : 0;
+    if (pick >= 0) m->cursor = pick;
+    return pick;
 }
 
 static void draw_background(uint32_t frame) {
@@ -48,6 +73,13 @@ int menu_frame(menu_t *m, uint16_t pad) {
     m->prev_pad = pad;
     m->frame++;
 
+    /* autoboot countdown: A/Start plays now, any other button opens the menu */
+    if (m->countdown > 0) {
+        if (pressed & (PAD_A | PAD_START)) { m->countdown = 0; return m->autoboot; }
+        if (pressed) { m->countdown = 0; pressed = 0; }
+        else if (--m->countdown == 0) return m->autoboot;
+    }
+
     if (m->count > 0) {
         if (pressed & PAD_UP)   m->cursor = (m->cursor + m->count - 1) % m->count;
         if (pressed & PAD_DOWN) m->cursor = (m->cursor + 1) % m->count;
@@ -62,7 +94,7 @@ int menu_frame(menu_t *m, uint16_t pad) {
 
     if (m->count == 0) {
         gfx_text(16, LIST_Y + 10, "NO CARTRIDGES FOUND", COL_TEXT, 1);
-        gfx_text(16, LIST_Y + 26, "COPY *.CART FILES TO /CARTS/", COL_DIM, 1);
+        gfx_text(16, LIST_Y + 26, "COPY GAMES TO /CARTS/ ON THE SD CARD", COL_DIM, 1);
     } else {
         int first = (m->cursor / ROWS) * ROWS;
         for (int i = 0; i < ROWS && first + i < m->count; i++) {
@@ -86,6 +118,17 @@ int menu_frame(menu_t *m, uint16_t pad) {
         while (k) pos[o++] = tmp[--k];
         pos[o] = 0;
         gfx_text(260, 200, pos, COL_DIM, 1);
+    }
+    if (m->countdown > 0) {
+        char line[48] = "STARTING IN ";
+        size_t o = strlen(line);
+        line[o++] = (char)('1' + (m->countdown - 1) / 60);
+        line[o] = 0;
+        gfx_rect_fill(12, 192, 296, 36, COL_BG1);
+        gfx_text(16, 196, line, COL_HI, 1);
+        gfx_text(16, 208, m->entries[m->autoboot].title, COL_TEXT, 1);
+        gfx_text(16, 220, "ANY BUTTON: MENU", COL_DIM, 1);
+        return -1;
     }
     gfx_text(16, 200, m->status ? m->status : "A / START: PLAY", COL_TEXT, 1);
     gfx_text(16, 216, "HOLD SELECT+START IN GAME: MENU", COL_DIM, 1);

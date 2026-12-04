@@ -118,15 +118,25 @@ static const char *cart_start(const char *path) {
     return err;
 }
 
-static void build_menu(menu_t *m, bool sd_ok) {
+/* Rebuild the game list. With autoboot set (power-on, card just inserted)
+ * the last game played - or the first game on the card - starts after a 3 s
+ * countdown, like switching on a console with a cartridge in it. */
+static void build_menu(menu_t *m, bool sd_ok, bool autoboot) {
     menu_reset(m);
     const cart_header_t *h = (const cart_header_t *)maddeck_builtin_cart;
     menu_entry_t *e = &m->entries[m->count++];
     cart_field_str(e->title, sizeof e->title, h->title, sizeof h->title);
     cart_field_str(e->author, sizeof e->author, "BUILT-IN", 8);
     strcpy(e->path, BUILTIN_PATH);
-    if (!sd_ok) m->status = "NO SD CARD - BUILT-IN ONLY";
-    else storage_scan_carts(m);
+    if (!sd_ok) { m->status = "NO SD CARD - INSERT ONE TO PLAY"; return; }
+    storage_scan_carts(m);
+    menu_sort(m, 1);
+    if (autoboot) {
+        char last[100];
+        storage_get_last_game(last, sizeof last);
+        int pick = menu_arm_autoboot(m, last, 1);   /* 1: skip the built-in game */
+        if (pick >= 0) printf("autoboot: %s\n", m->entries[pick].path);
+    }
 }
 
 /* ------------------------------------------------------------- main ----- */
@@ -147,7 +157,8 @@ int main(void) {
     report_heap("boot");
 
     static menu_t menu;
-    build_menu(&menu, sd_ok);
+    build_menu(&menu, sd_ok, true);
+    uint32_t sd_retry = 0;
 
     static int16_t scratch[1024 * 2];
     int mode = MODE_MENU, combo = 0;
@@ -161,9 +172,19 @@ int main(void) {
 
         switch (mode) {
         case MODE_MENU: {
+            /* hot-plug: no card yet? try again every 2 s, then autoboot it */
+            if (!sd_ok && ++sd_retry >= 2 * TARGET_FPS) {
+                sd_retry = 0;
+                if ((sd_ok = storage_mount())) {
+                    printf("SD inserted\n");
+                    build_menu(&menu, sd_ok, true);
+                }
+            }
             int pick = menu_frame(&menu, p1);
             if (pick >= 0) {
-                error = cart_start(menu.entries[pick].path);
+                const char *path = menu.entries[pick].path;
+                error = cart_start(path);
+                if (!error && strcmp(path, BUILTIN_PATH)) storage_set_last_game(path);
                 mode = error ? MODE_ERROR : MODE_GAME;
                 if (error) { printf("cart error: %s\n", error); cart_stop(); }
                 combo = 0;
@@ -195,7 +216,7 @@ int main(void) {
             if (combo >= TARGET_FPS) {
                 cart_stop();
                 if (!sd_ok) sd_ok = storage_mount(); /* card may have been inserted */
-                build_menu(&menu, sd_ok);
+                build_menu(&menu, sd_ok, false);
                 mode = MODE_MENU;
             }
             break;
@@ -203,7 +224,7 @@ int main(void) {
             menu_draw_message("CART ERROR", error, "PRESS START FOR MENU");
             if ((p1 & ~prev) & PAD_START) {
                 if (!sd_ok) sd_ok = storage_mount();
-                build_menu(&menu, sd_ok);
+                build_menu(&menu, sd_ok, false);
                 mode = MODE_MENU;
             }
             break;

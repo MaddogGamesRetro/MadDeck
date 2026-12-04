@@ -33,6 +33,7 @@ static struct {
     const char *screenshot;
     const char *wav;
     const char *core;
+    int autoboot;
     int scale, headless, frames, quantize, mute;
     input_event_t script[256];
     int script_len;
@@ -49,6 +50,7 @@ static void usage(void) {
          "  --screenshot F.bmp write the last frame to a BMP on exit\n"
          "  --wav F.wav        record the audio output to a WAV file\n"
          "  --core CORE.so     libretro core for SNES/Genesis ROMs (default: search)\n"
+         "  --autoboot         like the console: start the last/first game after 3 s\n"
          "  --input LIST       scripted pads: frame:p1hex[:p2hex],...  e.g. 60:0008,62:0\n"
          "\n"
          "keys  P1: arrows  Z=B X=A A=Y S=X Q=L W=R  Enter=Start RShift=Select\n"
@@ -71,6 +73,7 @@ static int parse_args(int argc, char **argv) {
         else if (!strcmp(a, "--screenshot")) opt.screenshot = NEXT();
         else if (!strcmp(a, "--wav")) opt.wav = NEXT();
         else if (!strcmp(a, "--core")) opt.core = NEXT();
+        else if (!strcmp(a, "--autoboot")) opt.autoboot = 1;
         else if (!strcmp(a, "--input")) {
             char *list = strdup(NEXT()), *save = NULL;
             for (char *tok = strtok_r(list, ",", &save); tok && opt.script_len < 256;
@@ -364,6 +367,7 @@ static void scan_carts(menu_t *m, const char *dir) {
         m->count++;
     }
     closedir(d);
+    menu_sort(m, 0);
     qsort(m->entries, (size_t)m->count, sizeof m->entries[0], cmp_entries);
 }
 
@@ -451,6 +455,14 @@ int main(int argc, char **argv) {
     } else {
         if (opt.target) snprintf(cart_dir, sizeof cart_dir, "%s", opt.target);
         scan_carts(&menu, cart_dir);
+        if (opt.autoboot) {
+            char last[400] = "", lp[512];
+            snprintf(lp, sizeof lp, "%s/lastgame.txt", opt.saves_dir);
+            FILE *f = fopen(lp, "r");
+            if (f) { if (!fgets(last, sizeof last, f)) last[0] = 0; fclose(f); }
+            last[strcspn(last, "\r\n")] = 0;
+            menu_arm_autoboot(&menu, last, 0);
+        }
     }
 
     const uint64_t freq = SDL_GetPerformanceFrequency();
@@ -485,6 +497,13 @@ int main(int argc, char **argv) {
             int pick = menu_frame(&menu, p1);
             if (pick >= 0) {
                 error = cart_start(menu.entries[pick].path);
+                if (!error) {   /* remember it for --autoboot, like the console */
+                    char lp[512];
+                    snprintf(lp, sizeof lp, "%s/lastgame.txt", opt.saves_dir);
+                    mkdir(opt.saves_dir, 0755);
+                    FILE *f = fopen(lp, "w");
+                    if (f) { fputs(menu.entries[pick].path, f); fclose(f); }
+                }
                 mode = error ? MODE_ERROR : MODE_GAME;
                 combo = 0;
             }

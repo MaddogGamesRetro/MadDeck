@@ -41,7 +41,7 @@ host/        portable console core shared by sim + firmware:
 sim/         SDL2 desktop simulator (console_sim) + libretro frontend
 firmware/    RP2040-PiZero firmware: PicoDVI, I2S DAC, SNES pads, FatFs
 examples/    hello_retro: arcade shooter, 2P co-op, chiptune, high-score save
-tools/       pack_cart.py (pack/inspect .cart), gen_font.py
+tools/       pack_cart.py (pack/inspect .cart), gen_font.py, flash.sh
 docs/        cart_format.md (normative ABI), hardware.md (BOM, wiring, bring-up)
 third_party/ wasm3 v0.5.0, PicoDVI, pico-sdk, no-OS-FatFS (git submodules),
              libretro.h (MIT, for SNES/Genesis cores in the simulator)
@@ -116,6 +116,12 @@ On a desktop that doesn't auto-mount:
 lsblk                                   # find the ~128 MB RPI-RP2 device, e.g. /dev/sdb1
 udisksctl mount -b /dev/sdb1
 cp build-fw/maddeck.uf2 /media/$USER/RPI-RP2/ && sync
+```
+
+**Or with the script**, which builds, waits for the board and copies (no sudo):
+
+```sh
+tools/flash.sh      # then hold BOOT and plug in the board
 ```
 
 Once the copy finishes, the drive disappears by itself and the board reboots
@@ -236,10 +242,13 @@ power on
   ├─ RP2040 boot ROM loads the MadDeck firmware from the first 2 MB of QSPI flash
   ├─ clocks to 252 MHz, starts DVI video on core 1 (640×480 HDMI signal)
   ├─ starts I2S audio and the controller ports
-  ├─ mounts the SD card (FAT32) ── no card? → menu shows only the built-in game
-  ├─ scans /carts/ for .cart .nes .sfc .smc .md .gen .smd .bin
-  └─ MADDECK boot menu
-        │  D-pad: choose · A / Start: play
+  ├─ mounts the SD card (FAT32) ── no card? → menu with the built-in game;
+  │                                 the console keeps checking, and starts the
+  │                                 card's game as soon as you insert one
+  ├─ scans /carts/ for .cart .nes .sfc .smc .md .gen .smd .bin (sorted A–Z)
+  └─ MADDECK menu: "STARTING IN 3" ── plug and play, no buttons needed
+        │  starts the game you played last, or the first game on the card
+        │  (press any button during the countdown to pick a different one)
         ▼
      .cart  → CRC check → loaded into RAM → runs in the wasm3 sandbox
      .nes   → copied into spare flash (only when it changed, by CRC), then the
@@ -251,12 +260,17 @@ power on
      back to the menu (saves are flushed first)
 ```
 
+**Plug and play:** put one game on the card, insert it, switch on. The game
+starts about 3 seconds after power-on, with no buttons to press. With several
+games, the console remembers the last one you played (`/saves/lastgame.txt`)
+and boots back into it. Press any button during the countdown for the menu.
+
 The first launch of a new or changed NES ROM takes a few seconds while it's
 copied into flash. The HDMI picture may blink while that happens. Later
 launches of the same ROM start instantly.
 
-The simulator boots the same way. `./build/sim/console_sim DIR` shows the menu
-for the games in `DIR`, and `./build/sim/console_sim game.nes` (or `.cart`,
+The simulator boots the same way with `--autoboot`.
+`./build/sim/console_sim DIR` shows the menu for the games in `DIR`, and `./build/sim/console_sim game.nes` (or `.cart`,
 `.sfc` …) starts a game directly.
 
 ## SNES and Genesis games (PC / Linux)
@@ -303,7 +317,7 @@ fullscreen, F12 saves a screenshot. Hold Select+Start for one second to return
 to the menu.
 
 Options: `--scale N`, `--saves DIR`, `--quantize` (preview the RP2040's
-RGB332 colours), `--mute`, `--core CORE.so`, and for CI `--headless --frames N
+RGB332 colours), `--mute`, `--core CORE.so`, `--autoboot`, and for CI `--headless --frames N
 --screenshot f.bmp --wav f.wav --input "60:0008,64:0"`.
 
 On NES games, SNES **A** and **X** both act as NES A, and **B** and **Y** both

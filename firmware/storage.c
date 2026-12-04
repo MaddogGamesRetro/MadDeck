@@ -16,8 +16,38 @@ static bool mounted;
 static char save_path[64];
 
 bool storage_mount(void) {
+    if (mounted) f_unmount("");
     mounted = f_mount(&fs, "", 1) == FR_OK;
     return mounted;
+}
+
+bool storage_is_mounted(void) { return mounted; }
+
+#define LAST_GAME_FILE "/saves/lastgame.txt"
+
+void storage_set_last_game(const char *path) {
+    if (!mounted) return;
+    char old[100];
+    if (storage_get_last_game(old, sizeof old) && !strcmp(old, path)) return; /* spare the card */
+    f_mkdir("/saves");
+    FIL f;
+    UINT n;
+    if (f_open(&f, LAST_GAME_FILE, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+    f_write(&f, path, (UINT)strlen(path), &n);
+    f_close(&f);
+}
+
+bool storage_get_last_game(char *path, uint32_t size) {
+    path[0] = 0;
+    if (!mounted) return false;
+    FIL f;
+    UINT n = 0;
+    if (f_open(&f, LAST_GAME_FILE, FA_READ) != FR_OK) return false;
+    f_read(&f, path, size - 1, &n);
+    f_close(&f);
+    path[n] = 0;
+    path[strcspn(path, "\r\n")] = 0;
+    return path[0] != 0;
 }
 
 int storage_scan_carts(menu_t *m) {
