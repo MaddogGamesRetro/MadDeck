@@ -1,0 +1,7 @@
+build/
+build-*/
+saves/
+*.cart
+*.wasm
+screenshot_*.bmp
+__pycache__/

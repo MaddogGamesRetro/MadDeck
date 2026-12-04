@@ -1,0 +1,20 @@
+#ifndef MADDECK_STORAGE_H
+#define MADDECK_STORAGE_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "cart_v1.h"
+#include "menu.h"
+
+bool storage_mount(void);
+/* Appends valid /carts/*.cart files to the menu. Returns how many were added. */
+int  storage_scan_carts(menu_t *m);
+/* Loads a cart's code section into a malloc'd buffer, verifying the CRC of the
+ * whole file. Returns NULL and sets *err on failure. */
+uint8_t *storage_load_cart(const char *path, cart_header_t *hdr, const char **err);
+
+/* Save slot for the running cart: /saves/<name>. */
+void    storage_set_save_name(const char *name);
+int32_t storage_save_read(uint32_t off, void *dst, uint32_t len);
+int32_t storage_save_write(uint32_t off, const void *src, uint32_t len);
+
+#endif
