@@ -7,7 +7,9 @@ set(MADDECK_HOST_SOURCES
     ${MADDECK_ROOT}/host/cart_format.c
     ${MADDECK_ROOT}/host/gfx.c
     ${MADDECK_ROOT}/host/menu.c
-    ${MADDECK_ROOT}/host/vm_wasm.c)
+    ${MADDECK_ROOT}/host/vm_wasm.c
+    ${MADDECK_ROOT}/host/nes_runner.c
+    ${MADDECK_ROOT}/host/nes/nes.c)
 
 set(MADDECK_INCLUDE_DIRS
     ${MADDECK_ROOT}/spec

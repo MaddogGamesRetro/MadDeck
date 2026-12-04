@@ -6,11 +6,14 @@
 
 #define MENU_MAX_CARTS 64
 
+enum { MENU_KIND_CART = 0, MENU_KIND_NES = 1, MENU_KIND_SNES = 2, MENU_KIND_GENESIS = 3 };
+
 typedef struct {
     char title[25];
     char author[13];
     char path[96];
     uint32_t size;
+    uint8_t kind;          /* MENU_KIND_* */
 } menu_entry_t;
 
 typedef struct {

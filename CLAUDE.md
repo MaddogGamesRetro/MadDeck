@@ -12,6 +12,8 @@
 - `host/`: `vm_wasm.c` (wasm3 imports), `gfx.c` (`CONSOLE_FB_BPP` 16 = RGB565, 8 = RGB332), `menu.c`, `cart_format.c`, `audio_ring.h`.
 - `sim/main.c`: SDL2 simulator. It supports headless CI options (`--headless --frames --screenshot --wav --input`).
 - `firmware/`: separate Pico SDK CMake project. `board_pins.h` holds every GPIO.
+- `host/nes/`: NES core (scanline PPU, integer APU, mappers 0–3). `host/nes_runner.c` runs a `.nes` like a cart. ROMs are used in place: on the RP2040 they run from a flash slot at 2 MB (`firmware/storage.c`, CRC-tagged).
+- `sim/libretro_host.c`: SNES/Genesis through runtime-loaded libretro cores (sim/Linux only; the RP2040 shows a "needs PC build" message).
 - `examples/hello_retro`: sample cart. The firmware also embeds it in flash as the built-in cart.
 - `third_party/`: submodules. wasm3 is pinned to **v0.5.0** (master is a big beta). Also PicoDVI, pico-sdk 2.x and carlk3 no-OS-FatFS.
 
@@ -29,6 +31,9 @@ Visual check without a display: `console_sim cart --headless --frames 300 --scre
 - Pads: SNES/NES, LATCH=5, CLOCK=6, P1=7, P2=8. NES pads are auto-detected.
 - SD: SPI1 on GPIO 10/11/12/15. **Unverified:** check against the schematic.
 - RAM is the binding constraint. The firmware prints `[heap]` lines on UART0 (GP0/1). Carts build with `-Os`.
+
+## Compatibility goal
+MadDeck must run the games sold on maddoggames.com. Neon Shore ships as an NES ROM (MMC1), an SNES ROM, and a Genesis ROM (coming). The NES core is checked frame by frame against the Neon Shore native core (`~/claude/games/neonshore/native/nes.c`). Never commit ROMs or cores.
 
 ## Conventions
 - Integer math in carts and the host hot paths (the M0+ has no FPU).

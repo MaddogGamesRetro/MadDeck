@@ -19,6 +19,8 @@
 #include "cart_v1.h"
 #include "gfx.h"
 #include "menu.h"
+#include "libretro_host.h"
+#include "nes_runner.h"
 #include "vm_wasm.h"
 
 /* ------------------------------------------------------------- options -- */
@@ -30,13 +32,14 @@ static struct {
     const char *saves_dir;
     const char *screenshot;
     const char *wav;
+    const char *core;
     int scale, headless, frames, quantize, mute;
     input_event_t script[256];
     int script_len;
 } opt = { .saves_dir = "saves", .scale = 3 };
 
 static void usage(void) {
-    puts("usage: console_sim [game.cart | carts_dir] [options]\n"
+    puts("usage: console_sim [game.cart | game.nes/.sfc/.md | carts_dir] [options]\n"
          "  --scale N          window scale (default 3 = 960x720)\n"
          "  --saves DIR        save directory (default ./saves)\n"
          "  --quantize         preview RP2040 RGB332 colour depth\n"
@@ -45,6 +48,7 @@ static void usage(void) {
          "  --frames N         quit after N frames\n"
          "  --screenshot F.bmp write the last frame to a BMP on exit\n"
          "  --wav F.wav        record the audio output to a WAV file\n"
+         "  --core CORE.so     libretro core for SNES/Genesis ROMs (default: search)\n"
          "  --input LIST       scripted pads: frame:p1hex[:p2hex],...  e.g. 60:0008,62:0\n"
          "\n"
          "keys  P1: arrows  Z=B X=A A=Y S=X Q=L W=R  Enter=Start RShift=Select\n"
@@ -66,6 +70,7 @@ static int parse_args(int argc, char **argv) {
         else if (!strcmp(a, "--frames")) opt.frames = atoi(NEXT());
         else if (!strcmp(a, "--screenshot")) opt.screenshot = NEXT();
         else if (!strcmp(a, "--wav")) opt.wav = NEXT();
+        else if (!strcmp(a, "--core")) opt.core = NEXT();
         else if (!strcmp(a, "--input")) {
             char *list = strdup(NEXT()), *save = NULL;
             for (char *tok = strtok_r(list, ",", &save); tok && opt.script_len < 256;
@@ -244,6 +249,8 @@ static void poll_pads(int frame) {
 
 static uint8_t *g_cart_data;
 static char     g_cart_title[32];
+static int      g_is_nes;   /* running an iNES ROM instead of a Wasm cart */
+static int      g_is_lr;    /* running a SNES/Genesis ROM through libretro */
 
 static int is_dir(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISDIR(st.st_mode); }
 
@@ -260,13 +267,48 @@ static uint8_t *read_file(const char *path, uint32_t *size) {
     return buf;
 }
 
+static void cart_stop(void) {
+    if (g_is_nes) nesrun_stop();
+    if (g_is_lr) lr_stop();
+    vm_unload();
+    g_audio_cb = NULL;
+    g_is_nes = g_is_lr = 0;
+    free(g_cart_data);
+    g_cart_data = NULL;
+}
+
+/* Play one tick of audio produced by the NES core (push model). */
+static void audio_push(const int16_t *frames) {
+    if (g_wav) { fwrite(frames, 4, AUDIO_FRAMES_PER_TICK, g_wav); g_wav_frames += AUDIO_FRAMES_PER_TICK; }
+    if (!opt.headless && g_audio_dev) audio_ring_push(&g_ring, frames, AUDIO_FRAMES_PER_TICK);
+}
+
 static const char *cart_start(const char *path) {
     static char err[160];
     uint32_t size = 0;
-    vm_unload();
-    free(g_cart_data);
+    cart_stop();
     g_cart_data = read_file(path, &size);
     if (!g_cart_data) { snprintf(err, sizeof err, "cannot read %s", path); return err; }
+    int kind = rom_kind(path);
+    if (kind == ROM_SNES || kind == ROM_GENESIS) {
+        free(g_cart_data); g_cart_data = NULL;   /* the core loads the file itself */
+        char save_name[64];
+        save_name_from_path(path, save_name, sizeof save_name);
+        mkdir(opt.saves_dir, 0755);
+        snprintf(g_save_path, sizeof g_save_path, "%s/%s", opt.saves_dir, save_name);
+        title_from_path(path, g_cart_title, sizeof g_cart_title);
+        const char *e = lr_start(path, opt.core, g_save_path, g_pads);
+        if (!e) g_is_lr = 1;
+        return e;
+    }
+    if (path_is_nes(path)) {
+        char save_name[64];
+        save_name_from_path(path, save_name, sizeof save_name);
+        snprintf(g_save_path, sizeof g_save_path, "%s/%s", opt.saves_dir, save_name);
+        title_from_path(path, g_cart_title, sizeof g_cart_title);
+        g_is_nes = 1;
+        return nesrun_start(g_cart_data, size, &g_native);
+    }
     const cart_header_t *h = (const cart_header_t *)g_cart_data;
     const char *why = cart_header_check(h, size);
     if (why) return why;
@@ -296,9 +338,19 @@ static void scan_carts(menu_t *m, const char *dir) {
     struct dirent *de;
     while ((de = readdir(d)) && m->count < MENU_MAX_CARTS) {
         size_t n = strlen(de->d_name);
-        if (n < 6 || strcasecmp(de->d_name + n - 5, ".cart")) continue;
+        int is_cart = n >= 6 && !strcasecmp(de->d_name + n - 5, ".cart");
+        int rk = rom_kind(de->d_name);
+        if (!is_cart && !rk) continue;
         menu_entry_t *e = &m->entries[m->count];
         snprintf(e->path, sizeof e->path, "%s/%s", dir, de->d_name);
+        if (rk) {
+            title_from_path(de->d_name, e->title, sizeof e->title);
+            snprintf(e->author, sizeof e->author, "%s", rom_kind_name(rk));
+            e->kind = rk == ROM_NES ? MENU_KIND_NES : rk == ROM_SNES ? MENU_KIND_SNES : MENU_KIND_GENESIS;
+            m->count++;
+            continue;
+        }
+        e->kind = MENU_KIND_CART;
         FILE *f = fopen(e->path, "rb");
         if (!f) continue;
         cart_header_t h;
@@ -439,13 +491,19 @@ int main(int argc, char **argv) {
             break;
         }
         case MODE_GAME:
-            if ((error = vm_update())) { mode = MODE_ERROR; vm_unload(); g_audio_cb = NULL; break; }
-            vm_flip_requested();
-            audio_tick();
-            if ((error = vm_last_error())) { mode = MODE_ERROR; vm_unload(); g_audio_cb = NULL; break; }
+            if (g_is_nes) {
+                audio_push(nesrun_frame(0));
+            } else if (g_is_lr) {
+                audio_push(lr_frame());
+            } else {
+                if ((error = vm_update())) { mode = MODE_ERROR; cart_stop(); break; }
+                vm_flip_requested();
+                audio_tick();
+                if ((error = vm_last_error())) { mode = MODE_ERROR; cart_stop(); break; }
+            }
             combo = ((p1 & (PAD_SELECT | PAD_START)) == (PAD_SELECT | PAD_START)) ? combo + 1 : 0;
             if (combo >= TARGET_FPS) {
-                vm_unload(); g_audio_cb = NULL;
+                cart_stop();
                 scan_carts(&menu, cart_dir);
                 mode = MODE_MENU;
             }
@@ -495,7 +553,7 @@ int main(int argc, char **argv) {
     if (opt.screenshot) save_bmp(opt.screenshot);
     if (g_wav) { wav_header(g_wav, g_wav_frames); fclose(g_wav); }
     if (opt.headless && mode == MODE_GAME) printf("console_sim: ran %d frames of '%s' OK\n", frame, g_cart_title);
-    vm_unload();
+    cart_stop();
     if (g_audio_dev) SDL_CloseAudioDevice(g_audio_dev);
     SDL_Quit();
     return exit_code;

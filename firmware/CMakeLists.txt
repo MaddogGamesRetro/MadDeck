@@ -59,6 +59,7 @@ target_include_directories(maddeck PRIVATE
 
 target_compile_definitions(maddeck PRIVATE
     CONSOLE_FB_BPP=8
+    NES_IN_RAM=1          # NES renderer + bus in SRAM (~7 KB), CPU stays in XIP flash
     VM_WASM_STACK_BYTES=8192
     MADDECK_BUILTIN_CART="${BUILTIN_CART}"
     PICO_STDIO_USB=0
@@ -74,6 +75,8 @@ target_link_libraries(maddeck
     pico_stdlib
     pico_multicore
     pico_rand
+    pico_flash
+    hardware_flash
     hardware_dma
     hardware_pio
     hardware_irq

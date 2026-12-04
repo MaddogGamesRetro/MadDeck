@@ -18,6 +18,7 @@
 #include "cart_v1.h"
 #include "gfx.h"
 #include "menu.h"
+#include "nes_runner.h"
 #include "pads.h"
 #include "storage.h"
 #include "video.h"
@@ -64,7 +65,11 @@ static void report_heap(const char *when) {
            (unsigned)total, (unsigned)(total - mi.uordblks));
 }
 
+static int is_nes;          /* running an NES ROM (from the flash slot) */
+
 static void cart_stop(void) {
+    if (is_nes) nesrun_stop();
+    is_nes = 0;
     vm_unload();
     audio_cb = NULL;
     free(cart_ram);
@@ -76,6 +81,23 @@ static const char *cart_start(const char *path) {
     cart_header_t h;
     const uint8_t *code;
     const char *err = NULL;
+    int kind = rom_kind(path);
+    if (kind == ROM_SNES || kind == ROM_GENESIS)
+        return kind == ROM_SNES ? "SNES NEEDS THE LINUX/PC BUILD" : "GENESIS NEEDS THE LINUX/PC BUILD";
+    if (kind == ROM_NES) {
+        menu_draw_message("LOADING", path, "COPYING ROM TO FLASH...");
+        uint32_t size = 0;
+        const uint8_t *rom = storage_load_rom_to_flash(path, &size, &err);
+        if (!rom) return err;
+        char save_name[64];
+        save_name_from_path(path, save_name, sizeof save_name);
+        storage_set_save_name(save_name);
+        cart_start_ms = to_ms_since_boot(get_absolute_time());
+        if ((err = nesrun_start(rom, size, &native))) return err;
+        is_nes = 1;
+        report_heap("NES ROM started");
+        return NULL;
+    }
     if (!strcmp(path, BUILTIN_PATH)) {
         uint32_t size = (uint32_t)(maddeck_builtin_cart_end - maddeck_builtin_cart);
         memcpy(&h, maddeck_builtin_cart, sizeof h);
@@ -149,7 +171,21 @@ int main(void) {
             break;
         }
         case MODE_GAME:
-            if ((error = vm_update()) == NULL) {
+            if (is_nes) {
+                /* Auto frame skip: if the last frame ran long, emulate the next
+                 * one without drawing so the game and its music keep 60 Hz. */
+                static uint32_t last_us, slow_frames, frames;
+                uint32_t t0 = time_us_32();
+                const int16_t *pcm = nesrun_frame(last_us > 14000);
+                audio_ring_push(&ring, pcm, AUDIO_FRAMES_PER_TICK);
+                last_us = time_us_32() - t0;
+                if (last_us > 16000) slow_frames++;
+                if (++frames == 300) {
+                    printf("[nes] last frame %u us, %u of 300 frames over budget\n",
+                           (unsigned)last_us, (unsigned)slow_frames);
+                    frames = slow_frames = 0;
+                }
+            } else if ((error = vm_update()) == NULL) {
                 vm_flip_requested();
                 audio_ring_pump(&ring, audio_cb, scratch, 1024);
                 error = vm_last_error();

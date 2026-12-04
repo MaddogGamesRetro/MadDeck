@@ -23,6 +23,19 @@ void cart_field_str(char *dst, size_t n, const char *field, size_t field_len);
 /* Build "<sanitized title>.sav" into out (at least 32 bytes). */
 void cart_save_name(const cart_header_t *h, char *out, size_t n);
 
+/* ROM files the console recognises besides .cart */
+enum { ROM_NONE = 0, ROM_NES, ROM_SNES, ROM_GENESIS };
+/* By extension: .nes / .sfc .smc / .md .gen .smd .bin */
+int rom_kind(const char *path);
+const char *rom_kind_name(int kind);   /* "NES", "SNES", "GENESIS" */
+
+/* True if `path` ends in .nes (case-insensitive). */
+int  path_is_nes(const char *path);
+/* "<sanitized file name without extension>.sav" for ROMs, which have no header title. */
+void save_name_from_path(const char *path, char *out, size_t n);
+/* Menu title for a ROM: file name without directory or extension. */
+void title_from_path(const char *path, char *out, size_t n);
+
 #ifdef __cplusplus
 }
 #endif

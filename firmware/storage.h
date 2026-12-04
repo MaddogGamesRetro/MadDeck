@@ -12,6 +12,11 @@ int  storage_scan_carts(menu_t *m);
  * whole file. Returns NULL and sets *err on failure. */
 uint8_t *storage_load_cart(const char *path, cart_header_t *hdr, const char **err);
 
+/* Copies a ROM (.nes) into the spare QSPI flash after the firmware and
+ * returns a pointer to it in XIP flash: NES ROMs are bigger than the RAM.
+ * Skips the copy when the same file (by CRC) is already there. */
+const uint8_t *storage_load_rom_to_flash(const char *path, uint32_t *size, const char **err);
+
 /* Save slot for the running cart: /saves/<name>. */
 void    storage_set_save_name(const char *name);
 int32_t storage_save_read(uint32_t off, void *dst, uint32_t len);

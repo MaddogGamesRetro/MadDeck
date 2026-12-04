@@ -9,17 +9,42 @@ Carts are **WebAssembly MVP** modules that use a frozen, 11-function C API
 runs on the desktop simulator today, on the RP2040 tonight, and on whatever
 hardware comes later.
 
+## Game compatibility (incl. maddoggames.com)
+
+MadDeck also plays the ROM releases sold on
+[maddoggames.com](https://maddoggames.com), for example *Neon Shore*:
+
+| Game file | Built for | RP2040 console | Simulator / Linux PC |
+|-----------|-----------|:--------------:|:--------------------:|
+| `.cart` | MadDeck (Wasm) | ✅ | ✅ |
+| `.nes` | NES: Neon Shore NES and homebrew (mappers 0, 1, 2, 3) | ✅ built-in NES core* | ✅ built-in NES core |
+| `.sfc` / `.smc` | Super Nintendo: Neon Shore SNES | ❌ too slow | ✅ libretro core, see [below](#snes-and-genesis-games-pc--linux) |
+| `.md` / `.gen` / `.smd` / `.bin` | Sega Genesis / Mega Drive | ❌ too slow | ✅ libretro core, see [below](#snes-and-genesis-games-pc--linux) |
+
+\* Tested in the simulator: Neon Shore matches the reference NES core in
+1,699 of 1,700 frames (identical, or 1–2 frames apart during loading). On the
+RP2040 itself the NES core still needs testing on real hardware for speed (see Status).
+
+**Why no SNES or Genesis on the RP2040?** Those consoles need a 16-bit CPU
+plus a separate sound CPU, and custom video chips. That's many times what a
+Cortex-M0+ can emulate in real time. The RP2040 console lists those ROMs but
+explains they need the PC/Linux build. A Linux single-board computer (e.g. a
+Raspberry Pi) running `console_sim` full-screen is the route to a 16-bit
+MadDeck.
+
 ```
 spec/        cart_v1.h: the frozen v1 API + 64-byte .cart header
 sdk/         cart_rt.c (guest runtime), cart.cmake (add_cart), font5x7.h
 host/        portable console core shared by sim + firmware:
-             cart validation, rasterizer, boot menu, wasm3 bridge, audio ring
-sim/         SDL2 desktop simulator (console_sim)
+             cart validation, rasterizer, boot menu, wasm3 bridge, audio ring,
+             nes/ (NES core: scanline PPU, integer APU, mappers 0-3)
+sim/         SDL2 desktop simulator (console_sim) + libretro frontend
 firmware/    RP2040-PiZero firmware: PicoDVI, I2S DAC, SNES pads, FatFs
 examples/    hello_retro: arcade shooter, 2P co-op, chiptune, high-score save
 tools/       pack_cart.py (pack/inspect .cart), gen_font.py
 docs/        cart_format.md (normative ABI), hardware.md (BOM, wiring, bring-up)
-third_party/ wasm3 v0.5.0, PicoDVI, pico-sdk, no-OS-FatFS (git submodules)
+third_party/ wasm3 v0.5.0, PicoDVI, pico-sdk, no-OS-FatFS (git submodules),
+             libretro.h (MIT, for SNES/Genesis cores in the simulator)
 ```
 
 ## Quick start (Debian/Ubuntu)
@@ -42,7 +67,226 @@ cmake -S firmware -B build-fw -G Ninja && cmake --build build-fw
 ```
 
 The firmware has *Hello Retro* built in, so it boots into something playable
-with no SD card. For more games, copy `.cart` files to `/carts/` on a FAT32 card.
+with no SD card. For more games, see [Putting games on the SD card](#putting-games-on-the-sd-card).
+
+## Flashing the firmware to the board
+
+The RP2040 has a USB bootloader in ROM, so it can't be bricked and needs no
+special programmer. All you need is a USB-C data cable. Some cables only carry
+power; if no drive appears, try another cable.
+
+### 1. Build the firmware
+
+```sh
+git submodule update --init third_party/wasm3 third_party/PicoDVI \
+                            third_party/fatfs_sd third_party/pico-sdk
+cmake -S firmware -B build-fw -G Ninja
+cmake --build build-fw
+ls -l build-fw/maddeck.uf2        # this is the file you flash
+```
+
+The first configure downloads and builds the SDK's `picotool` helper. It's
+used to produce the `.uf2` file, so the first build takes a few minutes.
+
+### 2. Put the board in BOOTSEL (USB drive) mode
+
+1. Unplug the board from USB.
+2. Hold down the **BOOT** button.
+3. Keeping it held, plug the USB-C cable into the board's RP2040 USB port and
+   into your PC. Then release BOOT.
+4. A USB drive called **`RPI-RP2`** appears. It contains `INDEX.HTM` and
+   `INFO_UF2.TXT`.
+
+If the board has a **RESET** button, there's a shortcut with the cable left
+plugged in: hold BOOT, tap RESET, release BOOT.
+
+### 3. Copy the firmware
+
+**Drag and drop:** copy `build-fw/maddeck.uf2` onto the `RPI-RP2` drive.
+
+**From a terminal** (most desktops mount the drive under `/media/$USER`):
+
+```sh
+cp build-fw/maddeck.uf2 /media/$USER/RPI-RP2/ && sync
+```
+
+On a desktop that doesn't auto-mount:
+
+```sh
+lsblk                                   # find the ~128 MB RPI-RP2 device, e.g. /dev/sdb1
+udisksctl mount -b /dev/sdb1
+cp build-fw/maddeck.uf2 /media/$USER/RPI-RP2/ && sync
+```
+
+Once the copy finishes, the drive disappears by itself and the board reboots
+into MadDeck. That's normal. Your OS may warn that the drive was "not ejected
+properly"; you can ignore it.
+
+**Alternative: picotool.** Install picotool with
+`sudo apt install picotool`. The copy the SDK builds in `build-fw/` has no
+USB support. Put the board in BOOTSEL mode, then run:
+
+```sh
+sudo picotool load -x build-fw/maddeck.uf2   # -x: run it after flashing
+sudo picotool info -a                        # show what's on the board
+```
+
+### 4. Check that it works
+
+1. Connect HDMI (Mini-HDMI on the board) and power the board through USB-C.
+2. The **MADDECK** boot menu should appear within a second or two. It lists
+   the built-in *Hello Retro*, even without an SD card.
+3. Press A on a controller to play. Music should play through the PCM5102A
+   line-out.
+
+To add games, see the next section.
+
+### Serial debug console (optional)
+
+USB serial is disabled; video and audio need the CPU time. Debug output goes
+to **UART0** at 115200 baud, 8N1. Use a **3.3 V** USB-UART adapter:
+
+| Adapter | Board |
+|---------|-------|
+| RX | GP0 (UART TX, header pin 8) |
+| TX | GP1 (UART RX, header pin 10) |
+| GND | any GND |
+
+```sh
+sudo apt install picocom
+picocom -b 115200 /dev/ttyUSB0
+```
+
+The board prints `MadDeck firmware`, the SD mount result, cart errors, and
+`[heap] ... free` lines. Send those if something misbehaves.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| No `RPI-RP2` drive | Use a data cable. Hold BOOT *while* plugging in. Try another USB port. |
+| Drive appears, but the copy does nothing | You copied the `.elf` or `.bin` file. Copy **`maddeck.uf2`**. |
+| Black screen | Try another monitor or TV: some reject 640×480 DVI without HDMI audio. Check the Mini-HDMI cable. |
+| Menu says "NO SD CARD" | The card must be FAT32 (cards over 32 GB come as exFAT). Then check the SD pins in `firmware/board_pins.h`. |
+| No sound | Check the PCM5102A jumpers: SCK→GND, XSMT→3.3 V. See `docs/hardware.md`. |
+| "CART ERROR: out of memory" | RAM limit. Send the `[heap]` UART lines. |
+| "SNES/GENESIS NEEDS THE LINUX/PC BUILD" | Expected: 16-bit ROMs only run in `console_sim`. |
+| "unsupported mapper N" | The NES core supports mappers 0–3 (NROM, MMC1, UxROM, CNROM). |
+| Want to start completely fresh | In BOOTSEL mode run `sudo picotool erase`, or copy `flash_nuke.uf2` from the Raspberry Pi pico-examples, then flash again. SD-card saves aren't affected. |
+
+To update, repeat steps 2 and 3. Games and saves on the SD card are kept.
+
+## Putting games on the SD card
+
+The SD card is the console's cartridge slot. One card can hold hundreds of
+games, mixing MadDeck carts and NES ROMs.
+
+### 1. Format the card as FAT32
+
+Use a microSD card from 1 to 32 GB. Cards over 32 GB come formatted as exFAT,
+which the console can't read: reformat them as FAT32.
+
+```sh
+lsblk                                   # find the card, e.g. /dev/sdb (check the size!)
+sudo umount /dev/sdb1
+sudo mkfs.vfat -F 32 -n MADDECK /dev/sdb1   # ERASES THE CARD
+```
+
+On Windows, use *Format… → FAT32*. On macOS, use Disk Utility with *MS-DOS (FAT)*.
+
+### 2. Copy the games into a `carts` folder
+
+```
+SD card (FAT32)
+├── carts/                  ← put every game here
+│   ├── hello_retro.cart    ← MadDeck carts (from build/carts/)
+│   ├── neonshore.nes       ← NES ROMs, e.g. from maddoggames.com
+│   └── neonshore.sfc       ← listed, but plays only on the PC/Linux build
+└── saves/                  ← created by the console. Keep it to keep your saves.
+```
+
+```sh
+mkdir -p /media/$USER/MADDECK/carts
+cp build/carts/*.cart ~/Downloads/neonshore.nes /media/$USER/MADDECK/carts/
+sync && umount /media/$USER/MADDECK
+```
+
+* File names become the menu titles for ROMs (`neon_shore.nes` → "NEON SHORE").
+  For `.cart` files, the title comes from inside the cart. Keep names under 80
+  characters.
+* Only the `carts` folder is scanned, and not its sub-folders. Up to 64 games
+  are listed.
+* `.cart` files are checked with a CRC before they run. A damaged copy shows
+  "CART ERROR: CRC mismatch" instead of crashing.
+
+### 3. Saves
+
+Each game gets one save file in `/saves/`, named after the game:
+`/saves/Hello_Retro.sav` or `/saves/neonshore.sav`.
+NES games with battery-backed RAM (Neon Shore saves at home) are written to
+the card about half a second after the game saves. Back up the
+`saves` folder to keep your progress. The simulator uses the same files in
+`./saves/`, so you can copy them between the PC and the console.
+
+## How the console boots
+
+```
+power on
+  │
+  ├─ RP2040 boot ROM loads the MadDeck firmware from the first 2 MB of QSPI flash
+  ├─ clocks to 252 MHz, starts DVI video on core 1 (640×480 HDMI signal)
+  ├─ starts I2S audio and the controller ports
+  ├─ mounts the SD card (FAT32) ── no card? → menu shows only the built-in game
+  ├─ scans /carts/ for .cart .nes .sfc .smc .md .gen .smd .bin
+  └─ MADDECK boot menu
+        │  D-pad: choose · A / Start: play
+        ▼
+     .cart  → CRC check → loaded into RAM → runs in the wasm3 sandbox
+     .nes   → copied into spare flash (only when it changed, by CRC), then the
+              NES core plays it from flash
+     .sfc / .md … → "NEEDS THE LINUX/PC BUILD" message
+        │
+        │  hold Select + Start for 1 second
+        ▼
+     back to the menu (saves are flushed first)
+```
+
+The first launch of a new or changed NES ROM takes a few seconds while it's
+copied into flash. The HDMI picture may blink while that happens. Later
+launches of the same ROM start instantly.
+
+The simulator boots the same way. `./build/sim/console_sim DIR` shows the menu
+for the games in `DIR`, and `./build/sim/console_sim game.nes` (or `.cart`,
+`.sfc` …) starts a game directly.
+
+## SNES and Genesis games (PC / Linux)
+
+The simulator plays SNES and Genesis ROMs through a **libretro core**: a
+standard plug-in emulator, loaded at run time. MadDeck itself ships no core.
+Install one:
+
+```sh
+# SNES: bsnes-mercury (GPLv3), the same core the Neon Shore Linux edition uses
+sudo apt install libretro-bsnes-mercury-performance
+./build/sim/console_sim ~/Downloads/neonshore.sfc
+```
+
+Debian packages no Genesis core. Copy any libretro Genesis core into
+`~/.config/retroarch/cores/` (RetroArch's own *Online Updater* puts them
+there). For example: BlastEm (GPLv3), clownmdemu (AGPLv3), or Genesis Plus GX /
+PicoDrive (free for non-commercial use only).
+
+The core is chosen automatically. MadDeck searches `$MADDECK_CORES`, `./cores`,
+`~/.config/retroarch/cores` and `/usr/lib/*/libretro` for these cores, in order:
+
+| System | Core names searched |
+|--------|---------------------|
+| SNES | `bsnes_mercury_performance`, `bsnes_mercury_balanced`, `bsnes_mercury_accuracy`, `bsnes`, `snes9x` |
+| Genesis | `blastem`, `clownmdemu`, `genesis_plus_gx`, `picodrive` |
+
+Or pick one: `console_sim game.md --core /path/to/blastem_libretro.so`.
+Battery saves go to `saves/<game>.sav` as with NES games. Pads map 1:1:
+MadDeck's button bits are the RetroPad's SNES layout.
 
 ## Simulator controls
 
@@ -59,8 +303,11 @@ fullscreen, F12 saves a screenshot. Hold Select+Start for one second to return
 to the menu.
 
 Options: `--scale N`, `--saves DIR`, `--quantize` (preview the RP2040's
-RGB332 colours), `--mute`, and for CI `--headless --frames N --screenshot f.bmp
---wav f.wav --input "60:0008,64:0"`.
+RGB332 colours), `--mute`, `--core CORE.so`, and for CI `--headless --frames N
+--screenshot f.bmp --wav f.wav --input "60:0008,64:0"`.
+
+On NES games, SNES **A** and **X** both act as NES A, and **B** and **Y** both
+act as NES B.
 
 ## Writing a cart
 
@@ -86,13 +333,27 @@ See `docs/cart_format.md`.
 ## Status
 
 * ✅ Simulator, packer, sample game: built and tested headless (video, audio, saves)
+* ✅ NES: Neon Shore (`neonshore.nes`) plays in the simulator, including battery saves,
+  and matches the reference core frame for frame
+* ✅ SNES: Neon Shore (`neonshore.sfc`) plays in the simulator through bsnes-mercury, including saves
+* ⚠ Genesis: the code path is the same libretro frontend, but not yet tested
+  (no Genesis ROM or core was available)
 * ✅ Firmware compiles and links to `maddeck.uf2`
 * ⚠ Firmware **not yet run on real hardware**. See the checklist and RAM
   budget in `docs/hardware.md`. The SD pins and header pin numbers need to be
-  checked against the Waveshare schematic.
+  checked against the Waveshare schematic. NES speed on the RP2040 is
+  estimated, not measured. The UART prints `[nes]` frame timings, and the
+  console skips drawing a frame when it falls behind.
+
+Optional ROM tests (ROMs are never committed):
+`cmake -B build -DMADDECK_TEST_NES_ROM=path/to/game.nes -DMADDECK_TEST_SNES_ROM=path/to/game.sfc && ctest --test-dir build`.
 
 ## Licenses
 
 Third-party code keeps its own license: wasm3 (MIT), PicoDVI (BSD-3-Clause),
-Pico SDK (BSD-3-Clause), and no-OS-FatFS (Apache-2.0, FatFs BSD-style).
+Pico SDK (BSD-3-Clause), no-OS-FatFS (Apache-2.0, FatFs BSD-style), and
+libretro.h (MIT). The NES core in `host/nes/` is derived from Maddog Games'
+Neon Shore native core. Libretro cores are installed separately and keep their
+own licenses. Game ROMs are copyrighted by their publishers and are not part
+of this repository.
 `LICENSE` (CERN-OHL-P v2) covers the hardware design.

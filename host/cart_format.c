@@ -53,3 +53,63 @@ void cart_save_name(const cart_header_t *h, char *out, size_t n) {
     if (o == 0 && n > 9) { memcpy(out, "untitled", 8); o = 8; }
     memcpy(out + o, ".sav", 5);
 }
+
+static const char *base_name(const char *path) {
+    const char *b = path;
+    for (const char *p = path; *p; p++) if (*p == '/' || *p == '\\' || *p == ':') b = p + 1;
+    return b;
+}
+
+int path_is_nes(const char *path) {
+    size_t n = strlen(path);
+    if (n < 4) return 0;
+    const char *e = path + n - 4;
+    return e[0] == '.' && (e[1] | 32) == 'n' && (e[2] | 32) == 'e' && (e[3] | 32) == 's';
+}
+
+void title_from_path(const char *path, char *out, size_t n) {
+    const char *b = base_name(path);
+    size_t len = strlen(b);
+    const char *dot = strrchr(b, '.');
+    if (dot) len = (size_t)(dot - b);
+    size_t o = 0;
+    for (size_t i = 0; i < len && o + 1 < n; i++) out[o++] = (b[i] == '_') ? ' ' : b[i];
+    out[o] = 0;
+}
+
+void save_name_from_path(const char *path, char *out, size_t n) {
+    char title[64];
+    title_from_path(path, title, sizeof title);
+    size_t o = 0;
+    for (size_t i = 0; title[i] && o + 5 < n; i++) {
+        char c = title[i];
+        int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                 c == '-' || c == '_';
+        out[o++] = ok ? c : '_';
+    }
+    if (o == 0 && n > 9) { memcpy(out, "untitled", 8); o = 8; }
+    memcpy(out + o, ".sav", 5);
+}
+
+static int ext_is(const char *path, const char *ext) {
+    size_t n = strlen(path), e = strlen(ext);
+    if (n < e) return 0;
+    for (size_t i = 0; i < e; i++) {
+        char c = path[n - e + i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != ext[i]) return 0;
+    }
+    return 1;
+}
+
+int rom_kind(const char *path) {
+    if (ext_is(path, ".nes")) return ROM_NES;
+    if (ext_is(path, ".sfc") || ext_is(path, ".smc")) return ROM_SNES;
+    if (ext_is(path, ".md") || ext_is(path, ".gen") || ext_is(path, ".smd") || ext_is(path, ".bin"))
+        return ROM_GENESIS;
+    return ROM_NONE;
+}
+
+const char *rom_kind_name(int k) {
+    return k == ROM_NES ? "NES" : k == ROM_SNES ? "SNES" : k == ROM_GENESIS ? "GENESIS" : "?";
+}

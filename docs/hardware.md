@@ -81,6 +81,13 @@ shifter is needed.
 | wasm3 runtime, value stack, lazily compiled code | ~50–60 KB for Hello Retro (estimated: 157 KB measured on 64-bit x86, where every slot is twice the size) |
 | SD carts only: the cart's code bytes | code_size (13 KB for Hello Retro). The built-in cart runs straight from flash. |
 
+**NES mode** uses no Wasm runtime. The NES core allocates about 27 KB while a ROM
+runs, and the ROM itself executes from a flash slot at offset 2 MB, written
+from the SD card on first launch. The NES renderer and bus code live in SRAM
+(about 7 KB, permanently). The 6502 interpreter runs from XIP flash. The UART
+prints `[nes]` frame timings. If a frame takes more than 14 ms, the next one
+is emulated without drawing.
+
 A 16bpp framebuffer (150 KB) can't fit alongside a Wasm cart on the RP2040.
 That's why this build uses RGB332. On an RP2350 (520 KB) build, set
 `CONSOLE_FB_BPP=16` for full colour.

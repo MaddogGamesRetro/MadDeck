@@ -3,6 +3,7 @@
  * the RP2040's 264 KB and leave no room for the Wasm cart's 64 KB memory). */
 #include "video.h"
 
+#include "pico/flash.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
@@ -39,6 +40,7 @@ static void __not_in_flash_func(scanline_callback)(void) {
 }
 
 static void core1_main(void) {
+    flash_safe_execute_core_init();   /* lets core 0 pause us while it writes flash */
     dvi_register_irqs_this_core(&dvi0, DMA_IRQ_0);
     dvi_start(&dvi0);
     dvi_scanbuf_main_8bpp(&dvi0);
