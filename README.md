@@ -9,6 +9,12 @@ Carts are **WebAssembly MVP** modules that use a frozen, 11-function C API
 runs on the desktop simulator today, on the RP2040 tonight, and on whatever
 hardware comes later.
 
+> **Disclaimer: use at your own risk.** MadDeck's firmware, hardware design,
+> tools and source code are provided "as is", without warranty of any kind.
+> Maddog Games is not responsible for any damage caused by flashing a board
+> or by using this open-source code, including damage to boards, controllers,
+> SD cards, TVs or other equipment, and loss of data.
+
 ## Game compatibility (incl. maddoggames.com)
 
 MadDeck also plays the ROM releases sold on
@@ -70,6 +76,12 @@ The firmware has *Hello Retro* built in, so it boots into something playable
 with no SD card. For more games, see [Putting games on the SD card](#putting-games-on-the-sd-card).
 
 ## Flashing the firmware to the board
+
+**Easiest: flash from your browser.** Open the
+[MadDeck web flasher](https://maddoggames.com/maddeck/flash/) in Chrome or
+Edge, hold BOOT while plugging in the board, then click Connect and Flash.
+It writes a prebuilt `maddeck.uf2` over WebUSB and verifies it. To build and
+flash the firmware yourself, read on.
 
 The RP2040 has a USB bootloader in ROM, so it can't be bricked and needs no
 special programmer. All you need is a USB-C data cable. Some cables only carry
@@ -420,6 +432,10 @@ Optional ROM tests (ROMs are never committed):
 `cmake -B build -DMADDECK_TEST_NES_ROM=path/to/game.nes -DMADDECK_TEST_SNES_ROM=path/to/game.sfc && ctest --test-dir build`.
 
 ## Licenses
+
+MadDeck is provided without warranty (see the disclaimer at the top).
+Maddog Games is not responsible for any damage caused by flashing a board or
+by using this code.
 
 Third-party code keeps its own license: wasm3 (MIT), PicoDVI (BSD-3-Clause),
 Pico SDK (BSD-3-Clause), no-OS-FatFS (Apache-2.0, FatFs BSD-style), and
