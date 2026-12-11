@@ -443,4 +443,6 @@ libretro.h (MIT). The NES core in `host/nes/` is derived from Maddog Games'
 Neon Shore native core. Libretro cores are installed separately and keep their
 own licenses. Game ROMs are copyrighted by their publishers and are not part
 of this repository.
-`LICENSE` (CERN-OHL-P v2) covers the hardware design.
+MadDeck itself (firmware, simulator, SDK, tools and the hardware design) is
+free software, released under the **GNU General Public License v3.0**. See
+[`LICENSE`](LICENSE).
