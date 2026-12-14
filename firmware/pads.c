@@ -10,6 +10,7 @@
  * are SNES port N OR'd with USB pad N. */
 #include "pads.h"
 #include "usb_pad.h"
+#include "maddeck_crash.h"
 #include "pico/stdlib.h"
 #include "board_pins.h"
 #include "cart_v1.h"
@@ -44,6 +45,7 @@ static uint16_t decode(uint16_t raw_pressed) {
 }
 
 void pads_poll(void) {
+    crash_activity(ACT_USB);
     usb_pad_task();
     uint16_t raw[2] = {0, 0};
     gpio_put(MADDECK_PAD_PIN_LATCH, 1);

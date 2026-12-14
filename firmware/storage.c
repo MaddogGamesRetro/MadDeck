@@ -9,8 +9,9 @@
 #include "ff.h"
 #include "cart_format.h"
 #include "hardware/flash.h"
-#include "pico/flash.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
+#include "maddeck_crash.h"
 
 static FATFS fs;
 static bool mounted;
@@ -18,6 +19,7 @@ static FRESULT mount_result = FR_NOT_READY;
 static char save_path[64];
 
 bool storage_mount(void) {
+    crash_activity(ACT_SD_MOUNT);
     if (mounted) f_unmount("");
     mount_result = f_mount(&fs, "", 1);
     mounted = mount_result == FR_OK;
@@ -108,6 +110,7 @@ static int scan_dir(menu_t *m, const char *dirpath) {
 
 int storage_scan_carts(menu_t *m) {
     if (!mounted) return 0;
+    crash_activity(ACT_SD_SCAN);
     int added = scan_dir(m, "/carts");
     added += scan_dir(m, "/");
     printf("SD: %d game(s) found\n", added);
@@ -171,17 +174,16 @@ int32_t storage_save_write(uint32_t off, const void *src, uint32_t len) {
 
 typedef struct { uint32_t magic, size, crc; } rom_tag_t;
 
-typedef struct { uint32_t offset; const uint8_t *data; } flash_job_t;
-
-static void flash_job(void *param) {          /* runs with core 1 locked out */
-    const flash_job_t *j = param;
-    flash_range_erase(j->offset, FLASH_SECTOR_SIZE);
-    flash_range_program(j->offset, j->data, FLASH_SECTOR_SIZE);
-}
-
+/* Core 1 (video) runs entirely from RAM (checked at build time by
+ * tools/check_core1_ram.py), so it keeps running while flash is busy: only
+ * core 0's interrupts (USB, audio DMA) pause for each 4 KB sector. Parking
+ * core 1 instead (flash_safe_execute) would stall HDMI for every sector. */
 static bool flash_sector(uint32_t offset, const uint8_t *data) {
-    flash_job_t j = {offset, data};
-    return flash_safe_execute(flash_job, &j, 1000) == PICO_OK;
+    uint32_t irq = save_and_disable_interrupts();
+    flash_range_erase(offset, FLASH_SECTOR_SIZE);
+    flash_range_program(offset, data, FLASH_SECTOR_SIZE);
+    restore_interrupts(irq);
+    return true;
 }
 
 const uint8_t *storage_load_rom_to_flash(const char *path, uint32_t *size, const char **err) {
@@ -196,6 +198,7 @@ const uint8_t *storage_load_rom_to_flash(const char *path, uint32_t *size, const
     if (!buf) { f_close(&f); *err = "out of memory"; return NULL; }
 
     /* pass 1: CRC, to see whether the slot already holds this ROM */
+    crash_activity(ACT_ROM_READ);
     uint32_t crc = 0, pos = 0;
     UINT got;
     while (pos < n) {
@@ -209,6 +212,7 @@ const uint8_t *storage_load_rom_to_flash(const char *path, uint32_t *size, const
     if (!(tag->magic == ROM_TAG_MAGIC && tag->size == n && tag->crc == crc)) {
         /* pass 2: program it, sector by sector */
         printf("flashing ROM %s (%u bytes)\n", path, (unsigned)n);
+        crash_activity(ACT_ROM_FLASH);
         if (f_lseek(&f, 0) != FR_OK) { *err = "read error"; goto fail; }
         for (pos = 0; pos < n; pos += FLASH_SECTOR_SIZE) {
             memset(buf, 0xFF, FLASH_SECTOR_SIZE);

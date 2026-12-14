@@ -49,10 +49,16 @@ add_executable(maddeck
     audio_i2s.c
     pads.c
     usb_pad.c
+    maddeck_crash.c
     storage.c
     hw_config.c
     builtin_cart.S
     ${MADDECK_HOST_SOURCES})
+
+# The SD library ships its own hard-fault handler (in flash, halts). Ours
+# (maddeck_crash.c) runs from RAM and shows the fault on screen after a reboot.
+set_source_files_properties(${MADDECK_ROOT}/third_party/fatfs_sd/src/src/crash.c
+    PROPERTIES COMPILE_DEFINITIONS "HardFault_Handler=fatfs_sd_hardfault_unused")
 
 pico_generate_pio_header(maddeck ${CMAKE_CURRENT_LIST_DIR}/audio_i2s.pio)
 
@@ -64,6 +70,7 @@ target_include_directories(maddeck PRIVATE
 target_compile_definitions(maddeck PRIVATE
     CONSOLE_FB_BPP=8
     PICO_STACK_SIZE=0x400  # only boot code uses the SDK stack; main_loop has its own (main.c)
+    PICO_CORE1_STACK_SIZE=0x800  # core 1 (DVI); else it inherits PICO_STACK_SIZE (1 KB)
     NES_IN_RAM=1          # NES renderer + bus in SRAM (~7 KB), CPU stays in XIP flash
     MADDECK_BUILTIN_CART="${BUILTIN_CART}"
     PICO_STDIO_USB=0
@@ -101,6 +108,14 @@ pico_set_float_implementation(maddeck compiler)
 pico_set_double_implementation(maddeck compiler)
 pico_add_linker_script_override_path(maddeck ${CMAKE_CURRENT_LIST_DIR}/linker)   # ...and run it from flash
 
+# RAM copies replace these (maddeck_crash.c: panic shows on screen; video.c: the
+# interpolator helpers PicoDVI's encoder calls every scanline, so core 1
+# never touches flash).
+target_link_options(maddeck PRIVATE
+    "LINKER:--wrap=panic"
+    "LINKER:--wrap=interp_save"
+    "LINKER:--wrap=interp_restore")
+
 pico_add_extra_outputs(maddeck)
 
 # Carts are checked against MADDECK_CART_HEAP_BYTES by cartcheck; make sure
@@ -109,4 +124,6 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_custom_command(TARGET maddeck POST_BUILD
     COMMAND Python3::Interpreter ${MADDECK_ROOT}/tools/check_fw_ram.py ${CMAKE_NM}
             $<TARGET_FILE:maddeck> ${MADDECK_CART_HEAP_BYTES} ${MADDECK_FIRMWARE_HEAP_RESERVE}
+    COMMAND Python3::Interpreter ${MADDECK_ROOT}/tools/check_core1_ram.py ${CMAKE_OBJDUMP}
+            $<TARGET_FILE:maddeck>
     VERBATIM)

@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "pico/stdlib.h"
+#include "hardware/watchdog.h"
 #include "tusb.h"
 #include "host/usbh_pvt.h"
 
@@ -46,6 +47,13 @@ static void release_player(int p) {
 
 /* TinyUSB's bare-metal delays need a millisecond clock. */
 uint32_t tusb_time_millis_api(void) { return to_ms_since_boot(get_absolute_time()); }
+
+/* ...and busy-wait while a device enumerates (debounce, reset): keep the
+ * watchdog fed through those, they can add up to a second or two. */
+void tusb_time_delay_ms_api(uint32_t ms) {
+    uint32_t t0 = tusb_time_millis_api();
+    while (tusb_time_millis_api() - t0 < ms) watchdog_update();
+}
 
 /* ======================================================= XInput driver ==== */
 

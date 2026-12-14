@@ -137,9 +137,23 @@ grows into the cart budget. The `conformance_*` tests on the Cortex-M0+ build
 fail if a shipped cart exceeds 20 KB of stack or 120 KB of heap.
 
 **Crashes.** The cart's stack has an MPU no-access region below it, so an
-overflow faults instead of corrupting memory. A watchdog (3 s, fed every
-frame) catches that fault and any hung cart, and reboots. The menu then shows
-"THE GAME CRASHED" and doesn't autoboot that game again.
+overflow faults instead of corrupting memory. A watchdog (5 s, fed every
+frame) runs all the time: in the menu, while a game loads and while it plays.
+A hang anywhere, a hard fault on either core, or an SDK/TinyUSB/PicoDVI
+`panic()` restarts the board. What happened is kept in RAM that survives the
+reset (`firmware/maddeck_crash.c`): the faulting PC, the panic message, or what
+core 0 was doing when it stopped ("COPYING THE GAME TO FLASH", "TALKING TO A
+USB DEVICE", ...). The next boot shows it on screen and on the UART, and
+doesn't autoboot. START, or 15 seconds, goes to the menu.
+
+**Video (core 1)** runs only from RAM: PicoDVI's encoder and IRQ handler, the
+scanline callback, and RAM copies of the SDK's interpolator helpers (`--wrap`).
+`tools/check_core1_ram.py` fails the build if anything core 1 can reach lives
+in flash. Core 1 also has bus priority and a 2 KB stack (its high-water mark
+is in the `[heap]` lines). So the picture can't stall when core 0 hammers the
+XIP flash (USB, SD, NES), and core 0 can erase and program the flash slot while
+HDMI keeps running. The scanline callback never blocks in its IRQ: a late line
+shows once as a red line instead of deadlocking core 1.
 
 **NES mode** uses no Wasm runtime. The NES core allocates about 27 KB while a ROM
 runs, and the ROM itself executes from a flash slot at offset 2 MB, written

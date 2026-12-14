@@ -29,7 +29,7 @@ Cross builds: `cmake/toolchain-mingw-w64.cmake` (needs `tools/fetch_sdl2_mingw.s
 Visual check without a display: `console_sim cart --headless --frames 300 --screenshot out.bmp`.
 
 ## Hardware (Waveshare RP2040-PiZero)
-- Video: PicoDVI on PIO0, GPIO 22–29 (`waveshare_rp2040_pizero` config). TMDS encoding runs on core 1. The framebuffer is 320×240 **RGB332**, because 16bpp doesn't fit next to the 64 KiB cart memory.
+- Video: PicoDVI on PIO0, GPIO 22–29 (`waveshare_rp2040_pizero` config). TMDS encoding runs on core 1, **entirely from RAM** (enforced by `tools/check_core1_ram.py`), so core 0 writes flash without parking it. Never add a blocking call to core-1 IRQ code. The framebuffer is 320×240 **RGB332**, because 16bpp doesn't fit next to the 64 KiB cart memory.
 - Pins were checked against the Waveshare schematic. The 40-pin header is **not** in Pi/BCM order. The board itself uses GP2/3 (HDMI DDC), GP16 (CEC), GP6/7 (PIO-USB port), GP18–21 (SD) and GP22–29 (DVI).
 - Audio: PCM5102A over I2S on PIO1. BCK=10, LRCK=11, DIN=9. Fed by DMA from `audio_ring`.
 - Pads: SNES/NES, LATCH=12, CLOCK=13, P1=14, P2=15. NES pads are auto-detected.

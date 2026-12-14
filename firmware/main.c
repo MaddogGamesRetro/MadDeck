@@ -16,6 +16,7 @@
 
 #include "audio_i2s.h"
 #include "audio_ring.h"
+#include "maddeck_crash.h"
 #include "cart_format.h"
 #include "cart_v1.h"
 #include "gfx.h"
@@ -85,28 +86,24 @@ static uint32_t stack_used(void) {   /* high-water mark (stack painted at boot) 
     return (uint32_t)((const uint8_t *)top - (const uint8_t *)p);
 }
 
-/* Crash detection: set while a game runs; survives a watchdog reboot. */
+/* Crash detection: set while a game runs; survives a watchdog reboot.
+ * (Scratch 0-3 belong to the app; the SDK and boot ROM use 4-7.) The
+ * watchdog itself runs all the time, see maddeck_crash.c. */
 #define CRASH_MAGIC  0x4D444352u   /* "MDCR" */
-#define CRASH_SCRATCH 4
-#define WATCHDOG_MS  3000
+#define CRASH_SCRATCH 1
 
 static void game_guard(bool on) {
-    if (on) {
-        watchdog_hw->scratch[CRASH_SCRATCH] = CRASH_MAGIC;
-        watchdog_enable(WATCHDOG_MS, true);
-    } else {
-        watchdog_disable();
-        watchdog_hw->scratch[CRASH_SCRATCH] = 0;
-    }
+    watchdog_hw->scratch[CRASH_SCRATCH] = on ? CRASH_MAGIC : 0;
 }
 
 static void report_heap(const char *when) {
     extern char __StackLimit, __bss_end__;
     struct mallinfo mi = mallinfo();
     uint32_t total = (uint32_t)(&__StackLimit - &__bss_end__);
-    printf("[heap] %s: %u used / %u total (%u free); stack %u / %u\n", when, (unsigned)mi.uordblks,
-           (unsigned)total, (unsigned)(total - mi.uordblks), (unsigned)stack_used(),
-           (unsigned)MADDECK_NATIVE_STACK_BYTES);
+    printf("[heap] %s: %u used / %u total (%u free); stack %u / %u; core1 stack %u / %u\n", when,
+           (unsigned)mi.uordblks, (unsigned)total, (unsigned)(total - mi.uordblks), (unsigned)stack_used(),
+           (unsigned)MADDECK_NATIVE_STACK_BYTES, (unsigned)video_core1_stack_used(),
+           (unsigned)video_core1_stack_size());
 }
 
 static int is_nes;          /* running an NES ROM (from the flash slot) */
@@ -205,15 +202,21 @@ static void __attribute__((noreturn, noinline, used)) main_loop(void) {
     printf("SD %s\n", sd_ok ? "mounted" : "not found");
 
     int mode = MODE_MENU, combo = 0;
-    const char *error = NULL;
+    const char *error = NULL, *error_title = "CART ERROR";
+    static char crash1[64], crash2[64];
     uint16_t prev = 0;
-    uint32_t sd_retry = 0;
+    uint32_t sd_retry = 0, error_frames = 0;
 
-    /* Did the last game crash (stack overflow or a hang -> watchdog)? Then
-     * don't autoboot it again - say what happened instead. */
-    bool crashed = watchdog_caused_reboot() && watchdog_hw->scratch[CRASH_SCRATCH] == CRASH_MAGIC;
+    /* Did the last run fail (a game crashed, a panic, a hard fault, or
+     * something hung and the watchdog restarted us)? Then don't autoboot
+     * into the same failure again - say what happened instead. */
+    bool game_crashed = watchdog_caused_reboot() && watchdog_hw->scratch[CRASH_SCRATCH] == CRASH_MAGIC;
     watchdog_hw->scratch[CRASH_SCRATCH] = 0;
-    if (crashed) {
+    if (crash_last(crash1, crash2, sizeof crash1)) {
+        error_title = "RESTARTED AFTER AN ERROR";
+        error = crash1;
+        mode = MODE_ERROR;
+    } else if (game_crashed) {
         printf("previous game crashed (stack overflow or hang)\n");
         error = "THE GAME CRASHED (OUT OF STACK OR FROZE)";
         mode = MODE_ERROR;
@@ -222,12 +225,15 @@ static void __attribute__((noreturn, noinline, used)) main_loop(void) {
     }
     report_heap("boot");
 
-    /* audio scratch: 256 frames per callback chunk, off main RAM */
-    static int16_t __scratch_x("maddeck_audio") scratch[256 * 2];
+    /* audio scratch: 256 frames per callback chunk, off main RAM (scratch Y:
+     * scratch X holds core 1's 2 KB stack and the USB buffers) */
+    static int16_t __scratch_y("maddeck_audio") scratch[256 * 2];
 
     for (;;) {
+        watchdog_update();
         video_wait_vsync();
         pads_poll();
+        crash_activity(mode == MODE_GAME ? ACT_GAME : ACT_MENU);
         uint16_t p1 = pads_get(0);
 
         switch (mode) {
@@ -247,6 +253,8 @@ static void __attribute__((noreturn, noinline, used)) main_loop(void) {
                 memcpy(path, menu->entries[pick].path, sizeof path);
                 menu_close();                    /* give the cart the RAM */
                 error = cart_start(path);
+                error_title = "CART ERROR";
+                error_frames = 0;
                 if (!error && strcmp(path, BUILTIN_PATH)) storage_set_last_game(path);
                 mode = error ? MODE_ERROR : MODE_GAME;
                 if (error) { printf("cart error: %s\n", error); cart_stop(); }
@@ -255,7 +263,6 @@ static void __attribute__((noreturn, noinline, used)) main_loop(void) {
             break;
         }
         case MODE_GAME:
-            watchdog_update();
             if (is_nes) {
                 /* Auto frame skip: if the last frame ran long, emulate the next
                  * one without drawing so the game and its music keep 60 Hz. */
@@ -276,7 +283,14 @@ static void __attribute__((noreturn, noinline, used)) main_loop(void) {
                 audio_ring_pump(&ring, audio_cb, scratch, 256);
                 error = vm_last_error();
             }
-            if (error) { printf("cart trap: %s\n", error); cart_stop(); mode = MODE_ERROR; break; }
+            if (error) {
+                printf("cart trap: %s\n", error);
+                cart_stop();
+                error_title = "CART ERROR";
+                error_frames = 0;
+                mode = MODE_ERROR;
+                break;
+            }
             combo = ((p1 & (PAD_SELECT | PAD_START)) == (PAD_SELECT | PAD_START)) ? combo + 1 : 0;
             if (combo >= TARGET_FPS) {
                 cart_stop();
@@ -286,8 +300,12 @@ static void __attribute__((noreturn, noinline, used)) main_loop(void) {
             }
             break;
         case MODE_ERROR:
-            menu_draw_message("CART ERROR", error, "PRESS START FOR MENU");
-            if ((p1 & ~prev) & PAD_START) {
+            /* START, or 15 s, returns to the menu - without autobooting, so a
+             * game that fails every time can't trap the console in a loop. */
+            menu_draw_message(error_title, error, error == crash1 ? crash2 : "PRESS START FOR MENU");
+            if (error == crash1) gfx_text(16, 120, "PRESS START FOR MENU", 0xFFFF, 1);
+            if (((p1 & ~prev) & PAD_START) || ++error_frames >= 15 * TARGET_FPS) {
+                error_frames = 0;
                 if (!sd_ok) sd_ok = storage_mount();
                 menu_open(false);
                 mode = MODE_MENU;
@@ -301,6 +319,7 @@ static void __attribute__((noreturn, noinline, used)) main_loop(void) {
 int main(void) {
     video_init();          /* sets clk_sys = 252 MHz first */
     stdio_init_all();      /* UART0 debug on GP0/GP1 */
+    crash_init();          /* watchdog on; picks up why the last run failed, if it did */
     pads_init();
     audio_ring_init(&ring, ring_buf, 2048);
     audio_i2s_init(&ring);

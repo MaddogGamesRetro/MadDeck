@@ -219,6 +219,12 @@ The board prints `MadDeck firmware`, the SD mount result (`SD mounted`,
 (`usb: XInput pad (360) -> player 1`), cart errors, and `[heap] ... free`
 lines. Send those if something misbehaves.
 
+If the console ever freezes, it restarts by itself within 5 seconds and shows
+**RESTARTED AFTER AN ERROR**, with what it was doing (for example "STOPPED
+RESPONDING WHILE TALKING TO A USB DEVICE") or the error and its code address.
+It then waits on that screen instead of starting the game again. Send a photo
+of that screen.
+
 ### Troubleshooting
 
 | Symptom | Fix |
@@ -467,8 +473,8 @@ native stack. Check with `cartcheck` and split them with
 * ✅ Carts run bit-identically on Linux, Windows (Wine) and the RP2040's CPU
   (QEMU). Checked by CTest on every platform.
 * ✅ Firmware compiles and links to `maddeck.uf2`. Its RAM use is measured and
-  checked at build time. A cart that crashes or hangs is caught (MPU stack
-  guard and watchdog).
+  checked at build time. A cart that crashes or hangs, or a freeze anywhere else, is caught
+  (MPU stack guard, always-on watchdog, crash report on screen).
 * ⚠ Firmware boot tested on real hardware (video). SD and USB-pad pins were
   corrected from the Waveshare schematic and still need a hardware re-test.
   See the checklist and RAM budget in `docs/hardware.md`. NES speed on the RP2040 is
