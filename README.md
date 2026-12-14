@@ -1,7 +1,8 @@
 # MadDeck: an open-source retro console
 
 A tiny, fully open game console built on a **Waveshare RP2040-PiZero**. It has
-HDMI video at 320×240 and 60 Hz, 44.1 kHz stereo I2S audio, two SNES/NES
+HDMI video at 320×240 and 60 Hz, 44.1 kHz stereo I2S audio (through an add-on
+DAC, see [Sound](#sound-add-a-pcm5102a-dac)), two SNES/NES
 controller ports, and games ("carts") on a microSD card.
 
 Carts are **WebAssembly MVP** modules that use a frozen, 11-function C API
@@ -163,7 +164,8 @@ sudo picotool info -a                        # show what's on the board
 2. The **MADDECK** boot menu should appear within a second or two. It lists
    the built-in *Hello Retro*, even without an SD card.
 3. Plug in a controller (see [Controllers](#controllers)) and press A to play.
-   Music should play through the PCM5102A line-out.
+   Music plays through the PCM5102A line-out, if you've added one (see
+   [Sound](#sound-add-a-pcm5102a-dac)).
 
 ### Controllers
 
@@ -197,6 +199,57 @@ flashing, use the `USB` port as usual (see above).
 The Xbox/Guide button, or Select+Start held for 1 s, returns to the menu.
 
 To add games, see the next section.
+
+### Sound: add a PCM5102A DAC
+
+**The RP2040-PiZero has no audio output, and HDMI carries no sound.** The
+board sends a plain DVI signal over the HDMI cable, and DVI has no audio. To
+hear the games, add a **PCM5102A I2S DAC module**: the small purple board sold
+as "GY-PCM5102", about $5–10. Its 3.5 mm jack goes to powered speakers,
+headphones, or your TV's or amplifier's AUX input. The firmware already sends
+44.1 kHz stereo to it, so you only need to wire it up.
+
+You need the module and 6 female-to-female jumper wires.
+
+```
+  RP2040-PiZero 40-pin header                PCM5102A module
+                                           ┌──────────────────┐
+  pin 1   3.3 V  ──────────────────────────┤ VIN              │
+  pin 6   GND    ──────────────────────────┤ GND              │
+  pin 9   GND    ──────────────────────────┤ SCK              │
+  pin 23  GP10   ──────────────────────────┤ BCK   (bit clock)│
+  pin 32  GP9    ──────────────────────────┤ DIN   (data)     │
+  pin 19  GP11   ──────────────────────────┤ LCK   (word clk) ├──( 3.5 mm )──► speakers
+                                           └──────────────────┘
+```
+
+Pin 1 is usually marked by a square solder pad or a "1" on the silkscreen. Odd-numbered pins (1, 3, 5, ...) are in one
+row and even-numbered pins (2, 4, 6, ...) in the other.
+
+| PCM5102A | Board signal | Header pin |
+|----------|--------------|-----------:|
+| VIN | 3.3 V | 1 |
+| GND | GND | 6 |
+| SCK | GND | 9 (or any GND) |
+| LCK (LRCK) | GP11, I2S word clock | 19 |
+| BCK | GP10, I2S bit clock | 23 |
+| DIN | GP9, I2S data | 32 |
+
+Settings on the module (solder pads on the back of most purple boards; many
+ship set like this already):
+
+| Pad | Set to | Why |
+|-----|--------|-----|
+| SCK | GND (front bridge pad, or the wire above) | the DAC makes its own clock from BCK |
+| FLT | L (low) | normal filter |
+| DEMP | L (low) | no de-emphasis |
+| XSMT | **H (high)** | unmute. **If you hear nothing, check this first.** |
+| FMT | L (low) | I2S format |
+
+Power the board and the menu or game music plays from the jack. The pin
+numbers are this board's own: its header isn't in Raspberry Pi order. All
+pins are in `firmware/board_pins.h`, and `docs/hardware.md` has the full
+pin map.
 
 ### Serial debug console (optional)
 
@@ -235,7 +288,7 @@ of that screen.
 | Menu says "NO SD CARD" | Push the card in until it clicks. Try another card. The UART shows `SD mount failed: FatFs error N`. |
 | Menu says "NO GAMES ON THE SD CARD" | Put the files in the card's root or in `carts/`, with the right extension (`.nes`, `.cart`, ...). |
 | Controller does nothing | It must be in the port labelled **USB**, not PIO-USB (see [Controllers](#controllers)). On a GameSir, use PC/X-input mode. The UART shows what was detected. |
-| No sound | Check the PCM5102A jumpers: SCK→GND, XSMT→3.3 V. See `docs/hardware.md`. |
+| No sound | The board has no audio of its own, and HDMI carries none: add a PCM5102A (see [Sound](#sound-add-a-pcm5102a-dac)). Already have one? Check XSMT is high, SCK→GND, and BCK/LCK/DIN on pins 23/19/32. |
 | "CART ERROR: out of memory" | RAM limit. Send the `[heap]` UART lines. |
 | "SNES/GENESIS NEEDS THE LINUX/PC BUILD" | Expected: 16-bit ROMs only run in `console_sim`. |
 | "unsupported mapper N" | The NES core supports mappers 0–3 (NROM, MMC1, UxROM, CNROM). |
