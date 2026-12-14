@@ -15,6 +15,11 @@ hardware comes later.
 > or by using this open-source code, including damage to boards, controllers,
 > SD cards, TVs or other equipment, and loss of data.
 
+> **Plugging in a USB controller:** the board has two USB-C ports. The
+> controller goes in the port labelled **`USB`**. Power goes in the other
+> port, labelled **`PIO-USB`**. A controller plugged into `PIO-USB` does
+> nothing. See [Controllers](#controllers).
+
 ## Game compatibility (incl. maddoggames.com)
 
 MadDeck also plays the ROM releases sold on
@@ -153,7 +158,8 @@ sudo picotool info -a                        # show what's on the board
 
 ### 4. Check that it works
 
-1. Connect HDMI (Mini-HDMI on the board) and power the board through USB-C.
+1. Connect HDMI (Mini-HDMI on the board). Plug power into the port labelled
+   **`PIO-USB`**, which leaves the port labelled **`USB`** free for the controller.
 2. The **MADDECK** boot menu should appear within a second or two. It lists
    the built-in *Hello Retro*, even without an SD card.
 3. Plug in a controller (see [Controllers](#controllers)) and press A to play.
@@ -161,12 +167,23 @@ sudo picotool info -a                        # show what's on the board
 
 ### Controllers
 
-The board has two USB-C ports. Plug a **USB controller into the port
-labelled `USB`**, which is the RP2040's own USB. That port is also the power
-input, so use a **USB-C Y splitter**: 5 V supply on one leg, controller on the
-other. You can also power the board through the `PIO-USB` port and plug the
-controller straight into `USB`. A controller in the `PIO-USB` port does **not**
-work: that port can't be driven while DVI video runs.
+The board has two USB-C ports, labelled **`USB`** and **`PIO-USB`** on the
+board:
+
+| Port label | Plug in |
+|---|---|
+| **`USB`** | **the controller** |
+| **`PIO-USB`** | **the power supply** (5 V USB-C) |
+
+> ⚠ **Plug the controller into the port labelled `USB`, not the power port.**
+> A controller in `PIO-USB` does nothing: the RP2040 can only run a USB
+> controller on its own USB port (`USB`). The `PIO-USB` port can't be driven
+> while HDMI video runs, so it only supplies power.
+
+Both ports can power the board. If you want to keep power on the `USB` port
+(for example, one power supply and nothing in `PIO-USB`), use a **USB-C Y
+splitter** on `USB`: power on one leg, controller on the other. For
+flashing, use the `USB` port as usual (see above).
 
 * **GameSir and other wired PC pads** (XInput / Xbox 360 / Xbox One protocol).
   On a GameSir, use the wired **PC / X-input mode**, which is the default

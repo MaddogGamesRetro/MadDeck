@@ -45,13 +45,14 @@ and GP22–29 (DVI).
 
 ### USB controllers
 
-Plug the controller into the port labelled **USB**, which is the RP2040's own
-USB port. MadDeck runs it as a USB host. That port also powers the board, so
-use a USB-C **Y splitter**: power supply on one leg, controller on the other.
-You can also power the board through the **PIO-USB** port and plug the
-controller straight into **USB**. The PIO-USB port carries power only: a USB
-host in software on GP6/GP7 (Pico-PIO-USB) doesn't fit next to DVI video in
-the RP2040's RAM.
+**Plug the controller into the port labelled `USB`, and power into the
+port labelled `PIO-USB`.** A controller in `PIO-USB` does nothing.
+
+The `USB` port is the RP2040's own USB port, and MadDeck runs it as a USB
+host. `PIO-USB` (GP6/GP7) carries power only: a software USB host there
+(Pico-PIO-USB) doesn't fit next to DVI video in the RP2040's RAM. Either port
+can power the board. To power it through `USB` instead, use a USB-C
+**Y splitter** there: power supply on one leg, controller on the other.
 
 Supported:
 
@@ -100,7 +101,8 @@ shifter is needed.
 2. **Video:** the MADDECK menu should appear on HDMI with no SD card inserted
    (it shows the built-in *Hello Retro* entry). If the screen is black, try
    another monitor. Some HDMI TVs reject 640×480 DVI without audio.
-3. **Controllers:** plug a USB pad into the **USB** port (see above). The
+3. **Controllers:** plug a USB pad into the port labelled **USB** (power in
+   **PIO-USB**, see above). The
    UART shows `usb: XInput pad ... -> player 1`. Move the menu cursor, then
    press A to play.
 4. **Audio:** music plays on the title screen through the PCM5102A.
