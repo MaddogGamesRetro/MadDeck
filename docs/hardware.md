@@ -6,34 +6,71 @@
 |------|-------|
 | Waveshare RP2040-PiZero | RP2040 (2× Cortex-M0+, 264 KB SRAM), 16 MB QSPI flash, Mini-HDMI (DVI), microSD, USB-C, 40-pin header |
 | PCM5102A I2S DAC module | 3.5 mm line out. Needed because PIO-DVI carries no HDMI audio. |
-| 2× SNES (or NES) controller sockets | Or cut extension cables. 3 signals + 3.3 V + GND each. |
-| microSD card, FAT32, 1–32 GB | `/carts/*.cart`, `/saves/` is created automatically |
+| USB controller *or* 2× SNES (or NES) controller sockets | USB: GameSir, Xbox 360/One-style (XInput), DualShock 4/5, most HID pads, or a USB keyboard. SNES sockets: or cut extension cables, 3 signals + 3.3 V + GND each. |
+| USB-C "Y" power splitter (power + data) | For a USB controller: one leg to the 5 V supply, one to the controller, the plug into the board's **USB** port. |
+| microSD card, FAT32 or exFAT | Games in the card's root or in `/carts/`. `/saves/` is created automatically |
 | Mini-HDMI → HDMI cable, 5 V USB-C supply | |
 | Perfboard + female headers | to seat the PiZero |
 
 ## Pin map
 
 All pins are defined in [`firmware/board_pins.h`](../firmware/board_pins.h).
-If your wiring differs, change that one file.
+If your wiring differs, change that one file. The onboard pins (DVI, microSD,
+both USB ports) were checked against the Waveshare
+[schematic](https://files.waveshare.com/wiki/RP2040-PiZero/RP2040-PiZero-Schematic.pdf).
 
 | Function | GPIO | Header pin* | Notes |
 |----------|-----:|------------:|-------|
 | DVI TMDS D2 / D1 / D0 | 22 / 24 / 26 (+1 = negative) | onboard | PIO0. Config `waveshare_rp2040_pizero`, which ships with PicoDVI |
 | DVI clock | 28 / 29 | onboard | |
-| microSD SCK / MOSI(CMD) / MISO(DAT0) / CS(DAT3) | 10 / 11 / 12 / 15 | onboard | SPI1. ⚠ **verify against the schematic** |
-| I2S BCK | 2 | 3 | PIO1 side-set |
-| I2S LRCK (LCK) | 3 | 5 | must be BCK + 1 |
-| I2S DIN | 4 | 7 | |
-| Pad LATCH (shared) | 5 | 29 | |
-| Pad CLOCK (shared) | 6 | 31 | |
-| Pad P1 DATA | 7 | 26 | internal pull-up |
-| Pad P2 DATA | 8 | 24 | internal pull-up |
-| Debug UART TX / RX | 0 / 1 | 8 / 10 | 115200 8N1, prints heap and cart errors |
+| microSD SCK / MOSI(CMD) / MISO(DAT0) / CS(DAT3) | 18 / 19 / 20 / 21 | onboard | SPI0 |
+| USB controller | — | port **USB** | the RP2040's own USB, run as USB host (TinyUSB) |
+| I2S BCK | 10 | 23 | PIO1 side-set |
+| I2S LRCK (LCK) | 11 | 19 | must be BCK + 1 |
+| I2S DIN | 9 | 32 | |
+| Pad LATCH (shared) | 12 | 21 | |
+| Pad CLOCK (shared) | 13 | 33 | |
+| Pad P1 DATA | 14 | 7 | internal pull-up |
+| Pad P2 DATA | 15 | 29 | internal pull-up |
+| Debug UART TX / RX | 0 / 1 | 27 / 28 | 115200 8N1, prints heap, SD, USB and cart errors |
+| 3.3 V / 5 V / GND | | 1, 17 / 2, 4 / 6, 9, 14, 20, 25, 30, 34, 39 | |
 
-\* Header pins assume the Raspberry Pi layout (GPn sits where BCMn does on
-a Pi). **The original spec listed GPIO 7 on pin 33 and GPIO 8 on pin 35.
-On a Pi layout those pins are GPIO 13 and 19.** Check the Waveshare
-silkscreen or schematic before you solder.
+\* **The header is not in Raspberry Pi order.** Its GPIO numbers differ from a
+Pi's BCM numbers on the same pin (pin 7 is GP14, pin 8 is GP4, ...). The
+numbers above are this board's, from its schematic.
+
+Pins the board already uses, so don't wire anything else to them: GP2/GP3
+(HDMI DDC), GP16 (HDMI CEC), GP6/GP7 (the "PIO-USB" port), GP18–21 (microSD)
+and GP22–29 (DVI).
+
+### USB controllers
+
+Plug the controller into the port labelled **USB**, which is the RP2040's own
+USB port. MadDeck runs it as a USB host. That port also powers the board, so
+use a USB-C **Y splitter**: power supply on one leg, controller on the other.
+You can also power the board through the **PIO-USB** port and plug the
+controller straight into **USB**. The PIO-USB port carries power only: a USB
+host in software on GP6/GP7 (Pico-PIO-USB) doesn't fit next to DVI video in
+the RP2040's RAM.
+
+Supported:
+
+* **XInput pads** (Xbox 360 and Xbox One protocol). Most wired PC pads speak
+  it: GameSir, 8BitDo in X mode, PowerA, PDP. GameSir pads use it when
+  plugged into a PC, which is their default "PC/X-input" mode.
+* **HID gamepads**: DualShock 4/5, SNES-style USB pads, Switch-style HID
+  pads, GameSir in Android/DInput mode.
+* **USB keyboards**, with the same keys as the simulator.
+* A **USB hub** for two pads. The first pad plugged in is player 1.
+
+Buttons map by position: the bottom face button is SNES B, right is A, left is
+Y, top is X. Shoulders and triggers are L/R. The left stick works as the
+D-pad. Holding the Xbox/Guide button for 1 s returns to the menu, like
+Select+Start. USB pads and SNES pads work together: player 1 is USB pad 1 OR
+SNES port 1.
+
+The UART prints `usb: ...` lines when a device is connected and what it was
+recognised as. If a pad isn't recognised, send that line.
 
 ### PCM5102A module jumpers
 
@@ -63,10 +100,12 @@ shifter is needed.
 2. **Video:** the MADDECK menu should appear on HDMI with no SD card inserted
    (it shows the built-in *Hello Retro* entry). If the screen is black, try
    another monitor. Some HDMI TVs reject 640×480 DVI without audio.
-3. **Controllers:** move the menu cursor, press A to play.
+3. **Controllers:** plug a USB pad into the **USB** port (see above). The
+   UART shows `usb: XInput pad ... -> player 1`. Move the menu cursor, then
+   press A to play.
 4. **Audio:** music plays on the title screen through the PCM5102A.
-5. **SD:** copy `build/carts/*.cart` to `/carts/` and reboot. If the menu says
-   "NO SD CARD", the SD pins in `board_pins.h` are the first suspect.
+5. **SD:** copy games to the card (root or `/carts/`). If the menu says "NO SD
+   CARD", the UART prints `SD mount failed: FatFs error N`.
 6. **RAM:** watch the UART for `[heap] cart started: ... free; stack N / 20480`.
    The numbers should match the table below.
 
@@ -79,16 +118,16 @@ compiler, newlib and wasm3 build as the firmware. Both are enforced (see below).
 | Item | Size |
 |------|-----:|
 | RGB332 framebuffer 320×240 | 75 KB |
-| Main-loop / cart native stack (MPU-guarded, + 1 KB guard) | 20 KB |
-| Audio ring, PicoDVI, FatFs, NES tables, SDK, RAM code | ~31 KB |
-| **Heap left for the cart** | **134 KB** (`[heap]` on the UART) |
+| Main-loop / cart native stack (MPU-guarded, + 1 KB guard, first in RAM so its 1 KB alignment wastes nothing) | 21 KB |
+| Audio ring, PicoDVI, FatFs, TinyUSB host, NES tables, SDK, RAM code | ~32 KB |
+| **Heap left for the cart** | **133 KB** (`[heap]` on the UART) |
 | …the cart's budget (wasm3 runtime, 8 KB value stack, 64 KB linear memory, compiled code) | 120 KB; Hello Retro uses 114 KB |
 | …the firmware's own reserve while a cart runs | 8 KB |
 
 SD carts and NES ROMs run from a CRC-tagged slot in flash at 2 MB, copied
 from the card on first launch, so they cost no RAM for their code. The game
 list (9 KB) is on the heap only while the menu shows. The audio DMA and
-callback buffers live in the scratch RAM banks. The SDK's soft-float
+callback buffers, and the USB host's transfer buffers, live in the scratch RAM banks. The SDK's soft-float
 routines run from flash (`firmware/linker/`).
 
 Enforcement: `tools/check_fw_ram.py` fails the firmware build if static RAM

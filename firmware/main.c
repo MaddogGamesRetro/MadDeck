@@ -64,7 +64,7 @@ static const sys_v1_api_t native = {
  * memory; the watchdog then reboots and the menu reports the crash. */
 #define STACK_GUARD_BYTES 1024
 static uint8_t main_stack[STACK_GUARD_BYTES + MADDECK_NATIVE_STACK_BYTES]
-    __attribute__((aligned(STACK_GUARD_BYTES)));
+    __attribute__((aligned(STACK_GUARD_BYTES), section(".maddeck_stack")));   /* first in RAM: linker/ */
 
 static void stack_guard_init(void) {
     mpu_hw->ctrl = 0;
@@ -171,8 +171,8 @@ static void build_menu(menu_t *m, bool sd_ok, bool autoboot) {
     cart_field_str(e->title, sizeof e->title, h->title, sizeof h->title);
     cart_field_str(e->author, sizeof e->author, "BUILT-IN", 8);
     strcpy(e->path, BUILTIN_PATH);
-    if (!sd_ok) { m->status = "NO SD CARD - INSERT ONE TO PLAY"; return; }
-    storage_scan_carts(m);
+    if (!sd_ok) { m->status = storage_mount_error(); return; }
+    if (!storage_scan_carts(m)) m->status = "NO GAMES ON THE SD CARD (.NES .CART)";
     menu_sort(m, 1);
     if (autoboot) {
         char last[100];

@@ -60,6 +60,7 @@ sudo apt install cmake ninja-build libsdl2-dev clang lld python3 \
                  gcc-arm-none-eabi libnewlib-arm-none-eabi
 git submodule update --init third_party/wasm3 third_party/PicoDVI \
                             third_party/fatfs_sd third_party/pico-sdk
+git -C third_party/pico-sdk submodule update --init lib/tinyusb   # USB controllers
 
 # Simulator + example carts
 cmake -S . -B build -G Ninja && cmake --build build
@@ -92,6 +93,7 @@ power; if no drive appears, try another cable.
 ```sh
 git submodule update --init third_party/wasm3 third_party/PicoDVI \
                             third_party/fatfs_sd third_party/pico-sdk
+git -C third_party/pico-sdk submodule update --init lib/tinyusb   # USB controllers
 cmake -S firmware -B build-fw -G Ninja
 cmake --build build-fw
 ls -l build-fw/maddeck.uf2        # this is the file you flash
@@ -154,8 +156,28 @@ sudo picotool info -a                        # show what's on the board
 1. Connect HDMI (Mini-HDMI on the board) and power the board through USB-C.
 2. The **MADDECK** boot menu should appear within a second or two. It lists
    the built-in *Hello Retro*, even without an SD card.
-3. Press A on a controller to play. Music should play through the PCM5102A
-   line-out.
+3. Plug in a controller (see [Controllers](#controllers)) and press A to play.
+   Music should play through the PCM5102A line-out.
+
+### Controllers
+
+The board has two USB-C ports. Plug a **USB controller into the port
+labelled `USB`**, which is the RP2040's own USB. That port is also the power
+input, so use a **USB-C Y splitter**: 5 V supply on one leg, controller on the
+other. You can also power the board through the `PIO-USB` port and plug the
+controller straight into `USB`. A controller in the `PIO-USB` port does **not**
+work: that port can't be driven while DVI video runs.
+
+* **GameSir and other wired PC pads** (XInput / Xbox 360 / Xbox One protocol).
+  On a GameSir, use the wired **PC / X-input mode**, which is the default
+  over a cable.
+* **DualShock 4 / DualSense**, SNES-style USB pads, and most HID gamepads.
+* A **USB keyboard**: arrows, Z = B, X = A, A = Y, S = X, Q/W = L/R,
+  Enter = Start, Backspace = Select.
+* Two USB pads through a USB hub, and/or SNES/NES pads wired to the header
+  (`docs/hardware.md`).
+
+The Xbox/Guide button, or Select+Start held for 1 s, returns to the menu.
 
 To add games, see the next section.
 
@@ -166,8 +188,8 @@ to **UART0** at 115200 baud, 8N1. Use a **3.3 V** USB-UART adapter:
 
 | Adapter | Board |
 |---------|-------|
-| RX | GP0 (UART TX, header pin 8) |
-| TX | GP1 (UART RX, header pin 10) |
+| RX | GP0 (UART TX, header pin 27) |
+| TX | GP1 (UART RX, header pin 28) |
 | GND | any GND |
 
 ```sh
@@ -175,8 +197,10 @@ sudo apt install picocom
 picocom -b 115200 /dev/ttyUSB0
 ```
 
-The board prints `MadDeck firmware`, the SD mount result, cart errors, and
-`[heap] ... free` lines. Send those if something misbehaves.
+The board prints `MadDeck firmware`, the SD mount result (`SD mounted`,
+`SD: N game(s) found`, or `SD mount failed: FatFs error N`), each USB device
+(`usb: XInput pad (360) -> player 1`), cart errors, and `[heap] ... free`
+lines. Send those if something misbehaves.
 
 ### Troubleshooting
 
@@ -185,7 +209,9 @@ The board prints `MadDeck firmware`, the SD mount result, cart errors, and
 | No `RPI-RP2` drive | Use a data cable. Hold BOOT *while* plugging in. Try another USB port. |
 | Drive appears, but the copy does nothing | You copied the `.elf` or `.bin` file. Copy **`maddeck.uf2`**. |
 | Black screen | Try another monitor or TV: some reject 640×480 DVI without HDMI audio. Check the Mini-HDMI cable. |
-| Menu says "NO SD CARD" | The card must be FAT32 (cards over 32 GB come as exFAT). Then check the SD pins in `firmware/board_pins.h`. |
+| Menu says "NO SD CARD" | Push the card in until it clicks. Try another card. The UART shows `SD mount failed: FatFs error N`. |
+| Menu says "NO GAMES ON THE SD CARD" | Put the files in the card's root or in `carts/`, with the right extension (`.nes`, `.cart`, ...). |
+| Controller does nothing | It must be in the port labelled **USB**, not PIO-USB (see [Controllers](#controllers)). On a GameSir, use PC/X-input mode. The UART shows what was detected. |
 | No sound | Check the PCM5102A jumpers: SCK→GND, XSMT→3.3 V. See `docs/hardware.md`. |
 | "CART ERROR: out of memory" | RAM limit. Send the `[heap]` UART lines. |
 | "SNES/GENESIS NEEDS THE LINUX/PC BUILD" | Expected: 16-bit ROMs only run in `console_sim`. |
@@ -199,10 +225,10 @@ To update, repeat steps 2 and 3. Games and saves on the SD card are kept.
 The SD card is the console's cartridge slot. One card can hold hundreds of
 games, mixing MadDeck carts and NES ROMs.
 
-### 1. Format the card as FAT32
+### 1. Format the card (FAT32 or exFAT)
 
-Use a microSD card from 1 to 32 GB. Cards over 32 GB come formatted as exFAT,
-which the console can't read: reformat them as FAT32.
+Any microSD card works, formatted as FAT32 or exFAT. Cards come formatted
+that way from the factory. To reformat one:
 
 ```sh
 lsblk                                   # find the card, e.g. /dev/sdb (check the size!)
@@ -212,11 +238,15 @@ sudo mkfs.vfat -F 32 -n MADDECK /dev/sdb1   # ERASES THE CARD
 
 On Windows, use *Format… → FAT32*. On macOS, use Disk Utility with *MS-DOS (FAT)*.
 
-### 2. Copy the games into a `carts` folder
+### 2. Copy the games onto the card
+
+Put games in the card's top folder, or in a `carts` folder if you want to keep
+them apart from other files. Both are scanned.
 
 ```
-SD card (FAT32)
-├── carts/                  ← put every game here
+SD card (FAT32 / exFAT)
+├── neonshore.nes           ← a game right on the card works
+├── carts/                  ← ...and so does the carts folder
 │   ├── hello_retro.cart    ← MadDeck carts (from build/carts/)
 │   ├── neonshore.nes       ← NES ROMs, e.g. from maddoggames.com
 │   └── neonshore.sfc       ← listed, but plays only on the PC/Linux build
@@ -232,8 +262,8 @@ sync && umount /media/$USER/MADDECK
 * File names become the menu titles for ROMs (`neon_shore.nes` → "NEON SHORE").
   For `.cart` files, the title comes from inside the cart. Keep names under 80
   characters.
-* Only the `carts` folder is scanned, and not its sub-folders. Up to 64 games
-  are listed.
+* The card's top folder and `carts` are scanned; other folders are not. Up
+  to 64 games are listed.
 * `.cart` files are checked with a CRC before they run. A damaged copy shows
   "CART ERROR: CRC mismatch" instead of crashing.
 
@@ -253,11 +283,11 @@ power on
   │
   ├─ RP2040 boot ROM loads the MadDeck firmware from the first 2 MB of QSPI flash
   ├─ clocks to 252 MHz, starts DVI video on core 1 (640×480 HDMI signal)
-  ├─ starts I2S audio and the controller ports
+  ├─ starts I2S audio, the SNES ports and the USB controller port
   ├─ mounts the SD card (FAT32) ── no card? → menu with the built-in game;
   │                                 the console keeps checking, and starts the
   │                                 card's game as soon as you insert one
-  ├─ scans /carts/ for .cart .nes .sfc .smc .md .gen .smd .bin (sorted A–Z)
+  ├─ scans / and /carts/ for .cart .nes .sfc .smc .md .gen .smd .bin (sorted A–Z)
   └─ MADDECK menu: "STARTING IN 3" ── plug and play, no buttons needed
         │  starts the game you played last, or the first game on the card
         │  (press any button during the countdown to pick a different one)
@@ -422,9 +452,9 @@ native stack. Check with `cartcheck` and split them with
 * ✅ Firmware compiles and links to `maddeck.uf2`. Its RAM use is measured and
   checked at build time. A cart that crashes or hangs is caught (MPU stack
   guard and watchdog).
-* ⚠ Firmware **not yet run on real hardware**. See the checklist and RAM
-  budget in `docs/hardware.md`. The SD pins and header pin numbers need to be
-  checked against the Waveshare schematic. NES speed on the RP2040 is
+* ⚠ Firmware boot tested on real hardware (video). SD and USB-pad pins were
+  corrected from the Waveshare schematic and still need a hardware re-test.
+  See the checklist and RAM budget in `docs/hardware.md`. NES speed on the RP2040 is
   estimated, not measured. The UART prints `[nes]` frame timings, and the
   console skips drawing a frame when it falls behind.
 

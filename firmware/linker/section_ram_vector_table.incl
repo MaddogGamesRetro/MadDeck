@@ -1,0 +1,13 @@
+/* MadDeck override of the SDK fragment: the MPU-guarded main stack (main.c,
+ * 1 KB guard + 20 KB, 1 KB aligned) goes first, at the very start of RAM
+ * (0x20000000 is 1 KB aligned). Placed in .bss its alignment wasted up to
+ * 1 KB of padding that carts could otherwise use as heap. */
+SECTIONS
+{
+    .maddeck_stack (NOLOAD): {
+        KEEP(*(.maddeck_stack))
+    } > RAM
+    .ram_vector_table (NOLOAD): {
+        *(.ram_vector_table)
+    } > RAM
+}

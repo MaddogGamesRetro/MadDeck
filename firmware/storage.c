@@ -14,12 +14,25 @@
 
 static FATFS fs;
 static bool mounted;
+static FRESULT mount_result = FR_NOT_READY;
 static char save_path[64];
 
 bool storage_mount(void) {
     if (mounted) f_unmount("");
-    mounted = f_mount(&fs, "", 1) == FR_OK;
+    mount_result = f_mount(&fs, "", 1);
+    mounted = mount_result == FR_OK;
+    if (!mounted) printf("SD mount failed: FatFs error %d\n", (int)mount_result);
     return mounted;
+}
+
+const char *storage_mount_error(void) {
+    switch (mount_result) {
+    case FR_OK:            return NULL;
+    case FR_NOT_READY:
+    case FR_DISK_ERR:      return "NO SD CARD - INSERT ONE TO PLAY";
+    case FR_NO_FILESYSTEM: return "SD CARD NOT FAT32/EXFAT - REFORMAT IT";
+    default:               return "SD CARD ERROR - TRY ANOTHER CARD";
+    }
 }
 
 bool storage_is_mounted(void) { return mounted; }
@@ -51,20 +64,23 @@ bool storage_get_last_game(char *path, uint32_t size) {
     return path[0] != 0;
 }
 
-int storage_scan_carts(menu_t *m) {
-    if (!mounted) return 0;
+/* Games are found in the card's root folder and in /carts (not in other
+ * sub-folders), so copying a ROM straight onto a fresh card just works. */
+static int scan_dir(menu_t *m, const char *dirpath) {
     DIR dir;
     FILINFO fi;
     int added = 0;
-    if (f_opendir(&dir, "/carts") != FR_OK) return 0;
+    if (f_opendir(&dir, dirpath) != FR_OK) return 0;
+    const char *sep = strcmp(dirpath, "/") ? "/" : "";
     while (m->count < MENU_MAX_CARTS && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
-        if (fi.fattrib & AM_DIR) continue;
+        if (fi.fattrib & (AM_DIR | AM_HID | AM_SYS)) continue;
+        if (fi.fname[0] == '.') continue;          /* macOS "._name" shadow files */
         size_t n = strlen(fi.fname);
         int is_cart = n > 5 && !strcasecmp(fi.fname + n - 5, ".cart");
         int rk = rom_kind(fi.fname);
         if (!is_cart && !rk) continue;
         menu_entry_t *e = &m->entries[m->count];
-        if (snprintf(e->path, sizeof e->path, "/carts/%s", fi.fname) >= (int)sizeof e->path) continue;
+        if (snprintf(e->path, sizeof e->path, "%s%s%s", dirpath, sep, fi.fname) >= (int)sizeof e->path) continue;
         e->size = (uint32_t)fi.fsize;
         if (rk) {
             title_from_path(fi.fname, e->title, sizeof e->title);
@@ -87,6 +103,14 @@ int storage_scan_carts(menu_t *m) {
         }
     }
     f_closedir(&dir);
+    return added;
+}
+
+int storage_scan_carts(menu_t *m) {
+    if (!mounted) return 0;
+    int added = scan_dir(m, "/carts");
+    added += scan_dir(m, "/");
+    printf("SD: %d game(s) found\n", added);
     return added;
 }
 

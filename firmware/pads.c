@@ -4,8 +4,12 @@
  * always-high bits - exactly the cart_pad_button_t bit order. Lines are
  * active-low. An NES pad only has 8 bits; afterwards its 4021's serial input
  * is grounded, so bits 8-15 read as all "pressed" - that's how we detect it.
- * An empty port reads all-high via the pull-up = nothing pressed. */
+ * An empty port reads all-high via the pull-up = nothing pressed.
+ *
+ * USB controllers and keyboards (usb_pad.c) are merged in: player N's buttons
+ * are SNES port N OR'd with USB pad N. */
 #include "pads.h"
+#include "usb_pad.h"
 #include "pico/stdlib.h"
 #include "board_pins.h"
 #include "cart_v1.h"
@@ -25,6 +29,7 @@ void pads_init(void) {
         gpio_set_dir(data[i], GPIO_IN);
         gpio_pull_up(data[i]);
     }
+    usb_pad_init();
 }
 
 static uint16_t decode(uint16_t raw_pressed) {
@@ -39,6 +44,7 @@ static uint16_t decode(uint16_t raw_pressed) {
 }
 
 void pads_poll(void) {
+    usb_pad_task();
     uint16_t raw[2] = {0, 0};
     gpio_put(MADDECK_PAD_PIN_LATCH, 1);
     busy_wait_us_32(12);
@@ -56,4 +62,6 @@ void pads_poll(void) {
     state[1] = decode(raw[1]);
 }
 
-uint16_t pads_get(int player) { return (player == 0 || player == 1) ? state[player] : 0; }
+uint16_t pads_get(int player) {
+    return (player == 0 || player == 1) ? (uint16_t)(state[player] | usb_pad_get(player)) : 0;
+}

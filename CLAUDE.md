@@ -17,7 +17,7 @@
 - `host/nes/`: NES core (scanline PPU, integer APU, mappers 0–3). `host/nes_runner.c` runs a `.nes` like a cart. ROMs are used in place: on the RP2040 they run from a flash slot at 2 MB (`firmware/storage.c`, CRC-tagged).
 - `sim/libretro_host.c`: SNES/Genesis through runtime-loaded libretro cores (sim/Linux only; the RP2040 shows a "needs PC build" message).
 - `examples/hello_retro`: sample cart. The firmware also embeds it in flash as the built-in cart.
-- `third_party/`: submodules. wasm3 is pinned to **v0.5.0** (master is a big beta). Also PicoDVI, pico-sdk 2.x and carlk3 no-OS-FatFS.
+- `third_party/`: submodules. wasm3 is pinned to **v0.5.0** (master is a big beta). Also PicoDVI, pico-sdk 2.x (needs its `lib/tinyusb` submodule) and carlk3 no-OS-FatFS.
 
 ## Build & test
 ```sh
@@ -30,9 +30,11 @@ Visual check without a display: `console_sim cart --headless --frames 300 --scre
 
 ## Hardware (Waveshare RP2040-PiZero)
 - Video: PicoDVI on PIO0, GPIO 22–29 (`waveshare_rp2040_pizero` config). TMDS encoding runs on core 1. The framebuffer is 320×240 **RGB332**, because 16bpp doesn't fit next to the 64 KiB cart memory.
-- Audio: PCM5102A over I2S on PIO1. BCK=2, LRCK=3, DIN=4. Fed by DMA from `audio_ring`.
-- Pads: SNES/NES, LATCH=5, CLOCK=6, P1=7, P2=8. NES pads are auto-detected.
-- SD: SPI1 on GPIO 10/11/12/15. **Unverified:** check against the schematic.
+- Pins were checked against the Waveshare schematic. The 40-pin header is **not** in Pi/BCM order. The board itself uses GP2/3 (HDMI DDC), GP16 (CEC), GP6/7 (PIO-USB port), GP18–21 (SD) and GP22–29 (DVI).
+- Audio: PCM5102A over I2S on PIO1. BCK=10, LRCK=11, DIN=9. Fed by DMA from `audio_ring`.
+- Pads: SNES/NES, LATCH=12, CLOCK=13, P1=14, P2=15. NES pads are auto-detected.
+- USB pads: TinyUSB host on the native port labelled "USB" (`firmware/usb_pad.c`). It supports XInput 360/One (its own class driver), HID gamepads through a report-descriptor parser, and keyboards. USB buffers live in scratch X. PIO-USB does not fit next to DVI.
+- SD: SPI0 on GPIO 18/19/20/21. Games are scanned in the root and in `/carts`.
 - RAM is the binding constraint. The firmware prints `[heap]` lines on UART0 (GP0/1). Carts build with `-Os`.
 
 ## Compatibility goal

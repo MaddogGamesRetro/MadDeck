@@ -13,6 +13,10 @@ if(NOT DEFINED PICO_SDK_PATH AND NOT DEFINED ENV{PICO_SDK_PATH})
 endif()
 set(PICO_BOARD waveshare_rp2040_pizero CACHE STRING "Board type")
 
+if(NOT EXISTS "${MADDECK_ROOT}/third_party/pico-sdk/lib/tinyusb/src/tusb.h")
+    message(FATAL_ERROR "TinyUSB is missing (USB controllers need it). Run:\n"
+        "  git -C third_party/pico-sdk submodule update --init lib/tinyusb")
+endif()
 include(${MADDECK_ROOT}/third_party/pico-sdk/external/pico_sdk_import.cmake)
 
 project(maddeck_firmware C CXX ASM)
@@ -44,6 +48,7 @@ add_executable(maddeck
     video.c
     audio_i2s.c
     pads.c
+    usb_pad.c
     storage.c
     hw_config.c
     builtin_cart.S
@@ -65,7 +70,8 @@ target_compile_definitions(maddeck PRIVATE
     PICO_MALLOC_PANIC=0   # let wasm3 report out-of-memory instead of halting
     # PicoDVI: scanline buffers in striped RAM, TMDS encode on core 1
     DVI_VERTICAL_REPEAT=2
-    DVI_N_TMDS_BUFFERS=3)
+    DVI_N_TMDS_BUFFERS=3
+    PICO_USB_HOST_INTERRUPT_ENDPOINTS=6)  # USB pads: 2 per device is plenty
 
 set_source_files_properties(builtin_cart.S PROPERTIES OBJECT_DEPENDS "${BUILTIN_CART}")
 add_dependencies(maddeck hello_retro_builtin)
@@ -80,6 +86,7 @@ target_link_libraries(maddeck
     hardware_pio
     hardware_irq
     hardware_vreg
+    tinyusb_host          # USB game controllers on the "USB" port (usb_pad.c)
     libdvi
     no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
     wasm3_fw)

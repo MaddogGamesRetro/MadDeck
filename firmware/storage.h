@@ -6,7 +6,10 @@
 #include "menu.h"
 
 bool storage_mount(void);
-/* Appends valid /carts/*.cart files to the menu. Returns how many were added. */
+/* Why the last mount failed, as a menu status line (NULL when mounted). */
+const char *storage_mount_error(void);
+/* Appends the games (.cart and ROMs) in the card root and /carts to the menu.
+ * Returns how many were added. */
 int  storage_scan_carts(menu_t *m);
 /* Loads a cart's code section into a malloc'd buffer, verifying the CRC of the
  * whole file. Returns NULL and sets *err on failure. */
